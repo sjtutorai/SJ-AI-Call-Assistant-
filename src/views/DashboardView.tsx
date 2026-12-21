@@ -41,9 +41,10 @@ export type NavRoute =
 interface DashboardViewProps {
   onNavigate: (route: NavRoute) => void;
   onTestAgent: (agentId: string) => void;
+  onTestRingFlow?: () => void;
 }
 
-export function DashboardView({ onNavigate, onTestAgent }: DashboardViewProps) {
+export function DashboardView({ onNavigate, onTestAgent, onTestRingFlow }: DashboardViewProps) {
   const { business, agents, phoneNumbers, knowledgeBases, calls, integrations } =
     useWorkspace();
 
@@ -60,17 +61,29 @@ export function DashboardView({ onNavigate, onTestAgent }: DashboardViewProps) {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium text-muted-token mb-1">
-            English · Kannada · Hindi Voice Assistant
+            {business.answerMode === 'ai_immediate'
+              ? 'AI answers immediately · English · Kannada · Hindi'
+              : `Rings you ${business.ringTimeoutSeconds ?? 15}s first, then AI continues · EN · KN · HI`}
           </p>
           <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight">
             {business.name}
           </h1>
         </div>
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {onTestRingFlow && (
+            <button
+              type="button"
+              onClick={onTestRingFlow}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#3978FF] hover:bg-[#2d66e6] text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <PhoneIncoming className="w-4 h-4" />
+              Try Ring-First Call
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onNavigate('live')}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#3978FF] hover:bg-[#2d66e6] text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl surface-card hover:bg-[var(--bg-elevated)] text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Mic className="w-4 h-4" />
             Test Voice Agent

@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildCarrierForwardingCodes,
+  buildExotelRingFirstFlow,
   canTransitionCallStatus,
   chunkText,
   computeAnalytics,
   formatDuration,
+  resolveCallRoutingPolicy,
   retrieveRelevantChunks,
   safeId,
   agentFormSchema,
@@ -101,4 +104,62 @@ test('agentFormSchema rejects empty names and short greetings', () => {
 
 test('safeId generates clean Firestore-compatible identifiers', () => {
   assert.match(safeId('agent'), /^[a-zA-Z0-9_-]+$/);
+});
+
+test('resolveCallRoutingPolicy rings human first when number is present and clamps timeout', () => {
+  const withPhone = resolveCallRoutingPolicy({
+    answerMode: 'ring_then_ai',
+    registeredNumber: '+91 98765 43210',
+    ringTimeoutSeconds: 12,
+  });
+  assert.equal(withPhone.shouldRingHumanFirst, true);
+  assert.equal(withPhone.registeredNumber, '+919876543210');
+  assert.equal(withPhone.ringTimeoutSeconds, 12);
+
+  const clamped = resolveCallRoutingPolicy({
+    answerMode: 'ring_then_ai',
+    registeredNumber: '+919876543210',
+    ringTimeoutSeconds: 99,
+  });
+  assert.equal(clamped.ringTimeoutSeconds, 45);
+
+  const noPhone = resolveCallRoutingPolicy({
+    answerMode: 'ring_then_ai',
+    registeredNumber: '',
+    ringTimeoutSeconds: 15,
+  });
+  assert.equal(noPhone.shouldRingHumanFirst, false);
+
+  const immediate = resolveCallRoutingPolicy({
+    answerMode: 'ai_immediate',
+    registeredNumber: '+919876543210',
+    ringTimeoutSeconds: 15,
+  });
+  assert.equal(immediate.shouldRingHumanFirst, false);
+});
+
+test('buildCarrierForwardingCodes formats Indian GSM conditional forwarding codes', () => {
+  const codes = buildCarrierForwardingCodes('+91 80 4000 0000', 17);
+  assert.ok(codes);
+  assert.equal(codes.noAnswer, '**61*+918040000000*11*15#');
+  assert.equal(codes.busy, '**67*+918040000000#');
+  assert.equal(codes.unreachable, '**62*+918040000000#');
+  assert.equal(codes.cancelAll, '##002#');
+  assert.equal(buildCarrierForwardingCodes('1234', 15), null);
+});
+
+test('buildExotelRingFirstFlow outputs two-step ring then AI fallback flow', () => {
+  const flow = buildExotelRingFirstFlow({
+    answerMode: 'ring_then_ai',
+    registeredNumber: '+919876543210',
+    ringTimeoutSeconds: 15,
+    ownerDisplayName: 'Sanjay',
+    agentName: 'Aarohi',
+  });
+  assert.equal(flow.mode, 'ring_then_ai');
+  assert.equal(flow.steps.length, 2);
+  assert.equal(flow.steps[0].action, 'ring_registered_number');
+  assert.equal(flow.steps[0].timeoutSeconds, 15);
+  assert.equal(flow.steps[1].action, 'connect_ai_agent');
+  assert.match(flow.takeoverGreetingHint, /Sanjay/);
 });

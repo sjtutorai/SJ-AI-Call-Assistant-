@@ -1,0 +1,17 @@
+<svg width="512" height="512" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="sj-mbg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#080D1B" />
+      <stop offset="55%" stop-color="#1E3A8A" />
+      <stop offset="100%" stop-color="#6D44E8" />
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="64" height="64" fill="url(#sj-mbg)" />
+  <g transform="translate(9.6, 9.6) scale(0.7)">
+    <path d="M17 44C23.5 51.5 40.5 51.5 47 44" stroke="#36D9FF" stroke-width="2.8" stroke-linecap="round" stroke-opacity="0.88" />
+    <text x="12.5" y="37" fill="#F6F8FF" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-weight="800" font-size="22" letter-spacing="-1">SJ</text>
+    <rect x="40" y="24" width="3.2" height="10" rx="1.6" fill="#36D9FF" />
+    <rect x="45.5" y="19" width="3.2" height="20" rx="1.6" fill="#3978FF" />
+    <rect x="51" y="25" width="3.2" height="8" rx="1.6" fill="#A78BFA" />
+  </g>
+</svg>

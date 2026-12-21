@@ -1,17 +1,98 @@
-import { useState, type FormEvent } from 'react';
-import { Phone, Plus, Trash2, AlertCircle } from 'lucide-react';
+import { useMemo, useState, type FormEvent } from 'react';
+import {
+  Phone,
+  Plus,
+  Trash2,
+  AlertCircle,
+  Copy,
+  Check,
+  Smartphone,
+  PhoneIncoming,
+  Clock,
+} from 'lucide-react';
 import { useWorkspace } from '../lib/workspaceStore';
+import {
+  buildCarrierForwardingCodes,
+  buildExotelRingFirstFlow,
+  type AnswerMode,
+} from '../lib/domain';
 
-export function PhoneNumbersView() {
-  const { phoneNumbers, agents, integrations, addPhoneNumber, updatePhoneNumber, deletePhoneNumber } =
-    useWorkspace();
+interface PhoneNumbersViewProps {
+  onTestRingFlow?: () => void;
+}
+
+const TIMEOUT_OPTIONS = [5, 10, 15, 20, 25, 30];
+
+export function PhoneNumbersView({ onTestRingFlow }: PhoneNumbersViewProps) {
+  const {
+    business,
+    updateBusiness,
+    phoneNumbers,
+    agents,
+    integrations,
+    addPhoneNumber,
+    updatePhoneNumber,
+    deletePhoneNumber,
+  } = useWorkspace();
   const exotel = integrations.find((i) => i.id === 'exotel');
+
+  const [registeredNumber, setRegisteredNumber] = useState(business.registeredNumber || '');
+  const [answerMode, setAnswerMode] = useState<AnswerMode>(
+    business.answerMode === 'ai_immediate' ? 'ai_immediate' : 'ring_then_ai'
+  );
+  const [ringTimeoutSeconds, setRingTimeoutSeconds] = useState<number>(
+    business.ringTimeoutSeconds ?? 15
+  );
+  const [routingSaved, setRoutingSaved] = useState('');
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
   const [number, setNumber] = useState('');
   const [label, setLabel] = useState('');
   const [assignedAgentId, setAssignedAgentId] = useState(agents[0]?.id || '');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+
+  const primaryExotelNumber = phoneNumbers[0]?.number || '';
+  const forwardingCodes = useMemo(
+    () => buildCarrierForwardingCodes(primaryExotelNumber, ringTimeoutSeconds),
+    [primaryExotelNumber, ringTimeoutSeconds]
+  );
+
+  const activeAgentName =
+    agents.find((a) => a.status === 'active')?.name || agents[0]?.name || 'AI Assistant';
+
+  const routingFlow = useMemo(
+    () =>
+      buildExotelRingFirstFlow({
+        answerMode,
+        registeredNumber,
+        ringTimeoutSeconds,
+        ownerDisplayName: business.name,
+        agentName: activeAgentName,
+      }),
+    [activeAgentName, answerMode, business.name, registeredNumber, ringTimeoutSeconds]
+  );
+
+  const handleSaveRouting = (e: FormEvent) => {
+    e.preventDefault();
+    updateBusiness({
+      registeredNumber: registeredNumber.trim(),
+      answerMode,
+      ringTimeoutSeconds,
+    });
+    setRoutingSaved('Call answering rule saved.');
+    setTimeout(() => setRoutingSaved(''), 3000);
+  };
+
+  const copyCode = async (key: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedCode(key);
+      setTimeout(() => setCopiedCode(null), 2000);
+    } catch {
+      // Clipboard API unavailable
+    }
+  };
 
   const handleAdd = async (e: FormEvent) => {
     e.preventDefault();
@@ -23,7 +104,11 @@ export function PhoneNumbersView() {
     setError('');
     setSaving(true);
     try {
-      await addPhoneNumber({ number: cleaned, label: label.trim() || 'Inbound Line', assignedAgentId });
+      await addPhoneNumber({
+        number: cleaned,
+        label: label.trim() || 'Inbound Line',
+        assignedAgentId,
+      });
       setNumber('');
       setLabel('');
     } catch (err) {
@@ -35,13 +120,206 @@ export function PhoneNumbersView() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-2xl font-bold">Phone Numbers</h1>
-        <p className="text-sm text-muted-token mt-1">
-          Register eligible Indian Exotel numbers and route incoming calls to your AI agents
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl font-bold">Phone Numbers & Call Routing</h1>
+          <p className="text-sm text-muted-token mt-1">
+            Ring your phone first for a few seconds, then automatically continue the call with AI
+          </p>
+        </div>
+        {onTestRingFlow && (
+          <button
+            type="button"
+            onClick={onTestRingFlow}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#3978FF] hover:bg-[#2d66e6] text-white text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <PhoneIncoming className="w-4 h-4" />
+            Try Ring-First Call
+          </button>
+        )}
       </div>
 
+      {/* Ring-First -> AI Fallback Settings Card */}
+      <form onSubmit={handleSaveRouting} className="surface-card rounded-2xl p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-base font-semibold">Incoming Call Answering Mode</h2>
+            <p className="text-xs text-muted-token mt-0.5">
+              When someone calls your registered number, decide whether you get the call first or AI answers immediately
+            </p>
+          </div>
+          <span className="text-xs font-medium text-[#36D9FF] whitespace-nowrap">
+            {answerMode === 'ring_then_ai'
+              ? `Rings you ${ringTimeoutSeconds}s → AI`
+              : 'AI answers immediately'}
+          </span>
+        </div>
+
+        <div className="grid sm:grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={() => setAnswerMode('ring_then_ai')}
+            className={`p-4 rounded-xl text-left border transition-colors cursor-pointer ${
+              answerMode === 'ring_then_ai'
+                ? 'border-[#3978FF] bg-[#3978FF]/10'
+                : 'border-[var(--border-subtle)] hover:bg-[var(--bg-elevated)]/50'
+            }`}
+          >
+            <div className="flex items-center gap-2 mb-1">
+              <PhoneIncoming className="w-4 h-4 text-[#36D9FF]" />
+              <span className="text-sm font-semibold">Ring Me First, Then AI Takes Over</span>
+            </div>
+            <p className="text-xs text-muted-token">
+              Your phone rings for the selected seconds. If you don't pick up (or decline), the AI continues the call.
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setAnswerMode('ai_immediate')}
+            className={`p-4 rounded-xl text-left border transition-colors cursor-pointer ${
+              answerMode === 'ai_immediate'
+                ? 'border-[#3978FF] bg-[#3978FF]/10'
+                : 'border-[var(--border-subtle)] hover:bg-[var(--bg-elevated)]/50'
+            }`}
+          >
+            <div className="flex items-center gap-2 mb-1">
+              <Phone className="w-4 h-4 text-[#8257FF]" />
+              <span className="text-sm font-semibold">AI Answers Immediately</span>
+            </div>
+            <p className="text-xs text-muted-token">
+              Every incoming call goes straight to your active AI voice agent without ringing your handset.
+            </p>
+          </button>
+        </div>
+
+        <div className="grid sm:grid-cols-2 gap-4">
+          <div>
+            <label htmlFor="reg-phone" className="block text-xs font-medium text-muted-token mb-1.5">
+              Registered person's phone number
+            </label>
+            <input
+              id="reg-phone"
+              type="tel"
+              value={registeredNumber}
+              onChange={(e) => setRegisteredNumber(e.target.value)}
+              placeholder="+91 98XXXXXXXX"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm font-mono-num focus:outline-none focus:border-[#3978FF]"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="ring-timeout"
+              className="block text-xs font-medium text-muted-token mb-1.5"
+            >
+              Ring duration before AI answers
+            </label>
+            <div className="relative flex items-center gap-2">
+              <Clock className="w-4 h-4 text-muted-token shrink-0" />
+              <select
+                id="ring-timeout"
+                value={ringTimeoutSeconds}
+                disabled={answerMode === 'ai_immediate'}
+                onChange={(e) => setRingTimeoutSeconds(Number(e.target.value))}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-sm font-mono-num disabled:opacity-50"
+              >
+                {TIMEOUT_OPTIONS.map((sec) => (
+                  <option key={sec} value={sec}>
+                    {sec} seconds
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        {/* Live 2-Step Sequence Preview */}
+        <div className="rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] p-4 space-y-2.5">
+          <p className="text-xs font-semibold text-muted-token">Active Call Sequence</p>
+          <div className="grid sm:grid-cols-2 gap-3">
+            {routingFlow.steps.map((s) => (
+              <div key={s.order} className="surface-elevated rounded-lg p-3">
+                <p className="text-xs font-semibold text-[#36D9FF]">
+                  Step {s.order}:{' '}
+                  {s.action === 'ring_registered_number'
+                    ? `Ring ${s.target || 'Registered Number'} (${s.timeoutSeconds}s)`
+                    : `AI Agent "${s.target}" Answers`}
+                </p>
+                <p className="text-[11px] text-muted-token mt-1">{s.condition}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between pt-1">
+          <span className="text-xs text-[#22C55E]">{routingSaved}</span>
+          <button
+            type="submit"
+            className="px-5 py-2 rounded-xl bg-[#3978FF] hover:bg-[#2d66e6] text-white text-sm font-semibold cursor-pointer"
+          >
+            Save Answering Rule
+          </button>
+        </div>
+      </form>
+
+      {/* Honest Android & Carrier Forwarding Guide */}
+      <div className="surface-card rounded-2xl p-5 space-y-3">
+        <div className="flex items-start gap-3">
+          <Smartphone className="w-5 h-5 text-[#36D9FF] shrink-0 mt-0.5" />
+          <div className="text-xs leading-relaxed space-y-1.5">
+            <p className="font-semibold text-sm text-[var(--text-primary)]">
+              How this works on real Android phone calls
+            </p>
+            <p className="text-muted-token">
+              You can install this app directly on your Android home screen using{' '}
+              <span className="text-[var(--text-primary)] font-medium">Install App</span> and try
+              the complete Ring-First → AI takeover call flow immediately in{' '}
+              <span className="text-[var(--text-primary)] font-medium">Live Voice</span>. Because
+              Android browsers cannot intercept native SIM calls directly, real carrier calls use
+              conditional forwarding (ring your phone first, then forward only if unanswered) to an
+              Exotel number—or a native Android APK dialer built from this project.
+            </p>
+          </div>
+        </div>
+
+        {forwardingCodes && (
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2">
+            {[
+              { key: 'noAnswer', label: `Forward if no answer (${ringTimeoutSeconds}s)`, code: forwardingCodes.noAnswer },
+              { key: 'busy', label: 'Forward if busy', code: forwardingCodes.busy },
+              { key: 'unreachable', label: 'Forward if unreachable', code: forwardingCodes.unreachable },
+              { key: 'cancelAll', label: 'Turn off forwarding', code: forwardingCodes.cancelAll },
+            ].map((item) => (
+              <div
+                key={item.key}
+                className="rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] p-3 flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <p className="text-[11px] text-muted-token truncate">{item.label}</p>
+                  <p className="text-xs font-mono-num font-semibold mt-0.5 truncate">
+                    {item.code}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void copyCode(item.key, item.code)}
+                  aria-label={`Copy ${item.label} code`}
+                  className="p-1.5 rounded-lg hover:bg-[var(--bg-elevated)] text-muted-token shrink-0 cursor-pointer"
+                >
+                  {copiedCode === item.key ? (
+                    <Check className="w-3.5 h-3.5 text-[#22C55E]" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Exotel Status */}
       <div className="surface-card rounded-2xl p-5 flex items-start gap-3">
         <AlertCircle
           className={`w-5 h-5 shrink-0 mt-0.5 ${
@@ -56,16 +334,20 @@ export function PhoneNumbersView() {
           </p>
           <p className="text-muted-token">
             {exotel?.configured
-              ? 'Configure your ExoPhone incoming webhook URL to /api/v1/webhooks/telephony/incoming with HMAC signature header x-exotel-signature.'
-              : 'Numbers added here are saved in Pending Configuration status until EXOTEL_API_KEY, EXOTEL_API_TOKEN, EXOTEL_ACCOUNT_SID, EXOTEL_SUBDOMAIN, and EXOTEL_WEBHOOK_SECRET are configured on the backend.'}
+              ? 'Point your ExoPhone incoming webhook URL to /api/v1/webhooks/telephony/incoming. Verified calls automatically receive your Ring-First → AI Fallback rule.'
+              : 'Numbers added here stay in Pending Exotel Setup status until EXOTEL_API_KEY, EXOTEL_API_TOKEN, EXOTEL_ACCOUNT_SID, EXOTEL_SUBDOMAIN, and EXOTEL_WEBHOOK_SECRET are configured on the server.'}
           </p>
         </div>
       </div>
 
-      <form onSubmit={handleAdd} className="surface-card rounded-2xl p-6 grid sm:grid-cols-12 gap-4 items-end">
+      {/* Add Exotel Number Form */}
+      <form
+        onSubmit={handleAdd}
+        className="surface-card rounded-2xl p-6 grid sm:grid-cols-12 gap-4 items-end"
+      >
         <div className="sm:col-span-4">
           <label htmlFor="pn-number" className="block text-xs font-medium text-muted-token mb-1.5">
-            Phone number
+            AI / Exotel forwarding number
           </label>
           <input
             id="pn-number"
@@ -124,9 +406,9 @@ export function PhoneNumbersView() {
         {phoneNumbers.length === 0 ? (
           <div className="p-12 text-center">
             <Phone className="w-7 h-7 text-muted-token mx-auto mb-3" />
-            <p className="text-sm font-semibold mb-1">No phone numbers registered</p>
+            <p className="text-sm font-semibold mb-1">No forwarding numbers added yet</p>
             <p className="text-xs text-muted-token">
-              Add an Exotel ExoPhone above to prepare incoming call routing.
+              Add an Exotel ExoPhone above to generate ready-to-dial GSM conditional forwarding codes.
             </p>
           </div>
         ) : (

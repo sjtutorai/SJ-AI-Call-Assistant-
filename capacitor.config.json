@@ -1,0 +1,11 @@
+{
+  "appId": "com.sjcallai.assistant",
+  "appName": "SJ Call AI Assistant",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#080D1B"
+  }
+}

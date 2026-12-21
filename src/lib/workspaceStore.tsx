@@ -42,6 +42,9 @@ function createInitialData(): AssistantWorkspaceData {
       contactPhone: '',
       address: 'Bengaluru, Karnataka, India',
       handoffPhone: '',
+      registeredNumber: '',
+      answerMode: 'ring_then_ai',
+      ringTimeoutSeconds: 15,
       defaultLanguage: 'en',
       dataRetentionDays: 90,
     },
@@ -109,6 +112,9 @@ function loadInitialData(): AssistantWorkspaceData {
           contactPhone: org?.contactPhone ?? defaults.business.contactPhone,
           address: org?.address ?? defaults.business.address,
           handoffPhone: org?.handoffPhone ?? defaults.business.handoffPhone,
+          registeredNumber: org?.registeredNumber ?? defaults.business.registeredNumber,
+          answerMode: org?.answerMode ?? defaults.business.answerMode,
+          ringTimeoutSeconds: org?.ringTimeoutSeconds ?? defaults.business.ringTimeoutSeconds,
           defaultLanguage: org?.defaultLanguage ?? defaults.business.defaultLanguage,
           dataRetentionDays: org?.dataRetentionDays ?? defaults.business.dataRetentionDays,
         },
@@ -206,6 +212,29 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void refreshIntegrations();
   }, [refreshIntegrations]);
+
+  useEffect(() => {
+    const defaultAgent = data.agents.find((a) => a.status === 'active') || data.agents[0];
+    void fetch('/api/v1/routing/policy', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        answerMode: data.business.answerMode === 'ai_immediate' ? 'ai_immediate' : 'ring_then_ai',
+        registeredNumber: data.business.registeredNumber || '',
+        ringTimeoutSeconds: data.business.ringTimeoutSeconds ?? 15,
+        ownerDisplayName: data.business.name,
+        defaultAgentName: defaultAgent?.name || 'AI Assistant',
+      }),
+    }).catch(() => {
+      // Offline or server restarting
+    });
+  }, [
+    data.agents,
+    data.business.answerMode,
+    data.business.name,
+    data.business.registeredNumber,
+    data.business.ringTimeoutSeconds,
+  ]);
 
   const updateBusiness = useCallback(
     (updates: Partial<BusinessProfile>) => {

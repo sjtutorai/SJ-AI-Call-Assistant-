@@ -3,14 +3,18 @@ import {
   Mic,
   MicOff,
   PhoneOff,
+  PhoneIncoming,
+  PhoneCall,
   Send,
   Volume2,
+  VolumeX,
   Save,
   Wrench,
   AlertCircle,
 } from 'lucide-react';
 import { useWorkspace } from '../lib/workspaceStore';
 import {
+  buildExotelRingFirstFlow,
   LANGUAGE_SHORT,
   safeId,
   type KnowledgeChunk,
@@ -19,8 +23,11 @@ import {
 } from '../lib/domain';
 import { VoiceVisualizer } from '../components/VoiceVisualizer';
 
+export type ConsoleMode = 'chat' | 'live_audio' | 'ring_flow';
+
 interface LiveConsoleViewProps {
   initialAgentId?: string | null;
+  initialMode?: ConsoleMode;
 }
 
 function pcmFloat32ToBase64(input: Float32Array): string {
@@ -52,7 +59,7 @@ function base64PcmToFloat32(base64: string): Float32Array<ArrayBuffer> {
   return float32;
 }
 
-export function LiveConsoleView({ initialAgentId }: LiveConsoleViewProps) {
+export function LiveConsoleView({ initialAgentId, initialMode = 'chat' }: LiveConsoleViewProps) {
   const {
     agents,
     business,
@@ -66,7 +73,7 @@ export function LiveConsoleView({ initialAgentId }: LiveConsoleViewProps) {
   );
   const selectedAgent = agents.find((a) => a.id === selectedAgentId) || agents[0];
 
-  const [mode, setMode] = useState<'chat' | 'live_audio'>('chat');
+  const [mode, setMode] = useState<ConsoleMode>(initialMode);
   const [vizState, setVizState] = useState<VoiceVisualizerState>('idle');
   const [amplitude, setAmplitude] = useState(0.2);
   const [liveConnected, setLiveConnected] = useState(false);
@@ -78,6 +85,19 @@ export function LiveConsoleView({ initialAgentId }: LiveConsoleViewProps) {
   const [savingCall, setSavingCall] = useState(false);
   const [savedNotice, setSavedNotice] = useState('');
   const [handoffFlag, setHandoffFlag] = useState(false);
+
+  // Ring-First -> AI Fallback simulator state
+  const ringTimeoutTotal = business.ringTimeoutSeconds ?? 15;
+  const [ringState, setRingState] = useState<
+    'idle' | 'ringing' | 'human_answered' | 'ai_taken_over'
+  >('idle');
+  const [secondsLeft, setSecondsLeft] = useState(ringTimeoutTotal);
+  const [ringMuted, setRingMuted] = useState(false);
+  const [testCallerNumber, setTestCallerNumber] = useState('+91 98450 12345');
+  const [ringTakeoverActive, setRingTakeoverActive] = useState(false);
+  const ringTimerRef = useRef<number | null>(null);
+  const ringAudioCtxRef = useRef<AudioContext | null>(null);
+  const ringPulseRef = useRef<number | null>(null);
 
   const startedAtRef = useRef<number>(Date.now());
   const wsRef = useRef<WebSocket | null>(null);
@@ -103,6 +123,23 @@ export function LiveConsoleView({ initialAgentId }: LiveConsoleViewProps) {
     }
   }, [initialAgentId, agents]);
 
+  useEffect(() => {
+    setMode(initialMode);
+  }, [initialMode]);
+
+  const stopRingTone = () => {
+    if (ringTimerRef.current) {
+      window.clearInterval(ringTimerRef.current);
+      ringTimerRef.current = null;
+    }
+    if (ringPulseRef.current) {
+      window.clearInterval(ringPulseRef.current);
+      ringPulseRef.current = null;
+    }
+    void ringAudioCtxRef.current?.close();
+    ringAudioCtxRef.current = null;
+  };
+
   const stopLiveAudio = () => {
     try {
       wsRef.current?.send(JSON.stringify({ type: 'stop' }));
@@ -127,8 +164,118 @@ export function LiveConsoleView({ initialAgentId }: LiveConsoleViewProps) {
   useEffect(() => {
     return () => {
       stopLiveAudio();
+      stopRingTone();
     };
   }, []);
+
+  const triggerAiTakeover = async () => {
+    stopRingTone();
+    if (!selectedAgent) return;
+    setRingState('ai_taken_over');
+    setRingTakeoverActive(true);
+    setVizState('speaking');
+    const flow = buildExotelRingFirstFlow({
+      answerMode: 'ring_then_ai',
+      registeredNumber: business.registeredNumber || '+91 98XXXXXX',
+      ringTimeoutSeconds: ringTimeoutTotal,
+      ownerDisplayName: business.name,
+      agentName: selectedAgent.name,
+    });
+    const greeting = flow.takeoverGreetingHint;
+    setTranscript([
+      {
+        role: 'tool',
+        toolName: 'ring_timeout_takeover',
+        text: `Unanswered after ${ringTimeoutTotal}s — AI automatically picked up`,
+        timestamp: new Date().toLocaleTimeString(),
+      },
+      {
+        role: 'agent',
+        text: greeting,
+        timestamp: new Date().toLocaleTimeString(),
+      },
+    ]);
+    await speakWithTts(greeting);
+  };
+
+  const startIncomingRing = () => {
+    if (!selectedAgent) return;
+    stopRingTone();
+    stopLiveAudio();
+    setSavedNotice('');
+    setErrorMsg('');
+    setHandoffFlag(false);
+    setTranscript([]);
+    setRingTakeoverActive(false);
+    startedAtRef.current = Date.now();
+
+    if (business.answerMode === 'ai_immediate') {
+      void triggerAiTakeover();
+      return;
+    }
+
+    setSecondsLeft(ringTimeoutTotal);
+    setRingState('ringing');
+    setVizState('listening');
+    setAmplitude(0.55);
+
+    // Gentle synthesized dual-tone phone ring (respects mute)
+    const playPulse = () => {
+      if (ringMuted) return;
+      try {
+        const ctx =
+          ringAudioCtxRef.current || new AudioContext();
+        ringAudioCtxRef.current = ctx;
+        const now = ctx.currentTime;
+        const osc1 = ctx.createOscillator();
+        const osc2 = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc1.frequency.value = 440;
+        osc2.frequency.value = 480;
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.exponentialRampToValueAtTime(0.06, now + 0.05);
+        gain.gain.setValueAtTime(0.06, now + 0.65);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.75);
+        osc1.connect(gain);
+        osc2.connect(gain);
+        gain.connect(ctx.destination);
+        osc1.start(now);
+        osc2.start(now);
+        osc1.stop(now + 0.8);
+        osc2.stop(now + 0.8);
+      } catch {
+        // AudioContext blocked until user gesture
+      }
+    };
+    playPulse();
+    ringPulseRef.current = window.setInterval(playPulse, 2000);
+
+    ringTimerRef.current = window.setInterval(() => {
+      setSecondsLeft((prev) => {
+        if (prev <= 1) {
+          void triggerAiTakeover();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+  };
+
+  const handleHumanAnswer = () => {
+    stopRingTone();
+    setRingState('human_answered');
+    setRingTakeoverActive(false);
+    setVizState('idle');
+    setAmplitude(0.2);
+    setTranscript([
+      {
+        role: 'tool',
+        toolName: 'human_answered',
+        text: `Registered person answered in ${Math.max(1, ringTimeoutTotal - secondsLeft)}s — AI stood down`,
+        timestamp: new Date().toLocaleTimeString(),
+      },
+    ]);
+  };
 
   const startLiveAudio = async () => {
     if (!selectedAgent) return;
@@ -317,6 +464,8 @@ export function LiveConsoleView({ initialAgentId }: LiveConsoleViewProps) {
           agent: selectedAgent,
           business,
           knowledgeChunks: relevantChunks,
+          ringTimeoutTakeover: ringTakeoverActive,
+          ringTimeoutSeconds: ringTimeoutTotal,
         }),
       });
 
@@ -420,8 +569,12 @@ export function LiveConsoleView({ initialAgentId }: LiveConsoleViewProps) {
 
       await addCallRecord({
         id: safeId('call'),
-        callerNumber: 'Browser Test Caller',
-        calledNumber: selectedAgent.name,
+        callerNumber:
+          mode === 'ring_flow' ? testCallerNumber.trim() || 'Test Caller' : 'Browser Test Caller',
+        calledNumber:
+          mode === 'ring_flow'
+            ? business.registeredNumber || selectedAgent.name
+            : selectedAgent.name,
         agentId: selectedAgent.id,
         agentName: selectedAgent.name,
         source: mode === 'live_audio' ? 'gemini_live_test' : 'gemini_voice_chat',
@@ -439,6 +592,8 @@ export function LiveConsoleView({ initialAgentId }: LiveConsoleViewProps) {
       setSavedNotice('Call saved to Call History with AI summary.');
       setTranscript([]);
       setHandoffFlag(false);
+      setRingState('idle');
+      setRingTakeoverActive(false);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to save call record.');
     } finally {
@@ -481,15 +636,31 @@ export function LiveConsoleView({ initialAgentId }: LiveConsoleViewProps) {
             ))}
           </select>
 
-          <div className="inline-flex items-center p-1 surface-card rounded-xl">
+          <div className="inline-flex flex-wrap items-center p-1 surface-card rounded-xl gap-0.5">
             <button
               type="button"
               onClick={() => {
                 stopLiveAudio();
+                stopRingTone();
+                setRingState('idle');
+                setVizState('idle');
+                setMode('ring_flow');
+              }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer whitespace-nowrap ${
+                mode === 'ring_flow' ? 'bg-[#3978FF] text-white' : 'text-muted-token'
+              }`}
+            >
+              Incoming Ring → AI
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                stopLiveAudio();
+                stopRingTone();
                 setVizState('idle');
                 setMode('chat');
               }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer whitespace-nowrap ${
                 mode === 'chat' ? 'bg-[#3978FF] text-white' : 'text-muted-token'
               }`}
             >
@@ -497,8 +668,11 @@ export function LiveConsoleView({ initialAgentId }: LiveConsoleViewProps) {
             </button>
             <button
               type="button"
-              onClick={() => setMode('live_audio')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
+              onClick={() => {
+                stopRingTone();
+                setMode('live_audio');
+              }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer whitespace-nowrap ${
                 mode === 'live_audio' ? 'bg-[#3978FF] text-white' : 'text-muted-token'
               }`}
             >
@@ -540,7 +714,86 @@ export function LiveConsoleView({ initialAgentId }: LiveConsoleViewProps) {
               </span>
             </label>
 
-            {mode === 'live_audio' ? (
+            {mode === 'ring_flow' ? (
+              <div className="space-y-3">
+                <div>
+                  <label htmlFor="sim-caller" className="block text-[11px] text-muted-token mb-1">
+                    Test caller number
+                  </label>
+                  <input
+                    id="sim-caller"
+                    type="tel"
+                    value={testCallerNumber}
+                    onChange={(e) => setTestCallerNumber(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs font-mono-num"
+                  />
+                </div>
+
+                {ringState === 'ringing' ? (
+                  <div className="space-y-2.5 rounded-xl bg-[#3978FF]/10 border border-[#3978FF]/40 p-3.5 text-center">
+                    <p className="text-xs font-semibold text-[#36D9FF]">
+                      Ringing {business.registeredNumber || 'your phone'}...
+                    </p>
+                    <p className="font-mono-num text-2xl font-bold">{secondsLeft}s</p>
+                    <p className="text-[11px] text-muted-token">
+                      AI automatically answers at 0s if unanswered
+                    </p>
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={handleHumanAnswer}
+                        className="inline-flex items-center justify-center gap-1.5 py-2 rounded-lg bg-[#22C55E] hover:bg-[#1ea850] text-white text-xs font-semibold cursor-pointer"
+                      >
+                        <PhoneCall className="w-3.5 h-3.5" />
+                        Answer
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void triggerAiTakeover()}
+                        className="inline-flex items-center justify-center gap-1.5 py-2 rounded-lg bg-[#8257FF] hover:bg-[#6f44e8] text-white text-xs font-semibold cursor-pointer"
+                      >
+                        <PhoneOff className="w-3.5 h-3.5" />
+                        Let AI Take Over
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={startIncomingRing}
+                      className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 rounded-xl bg-[#3978FF] hover:bg-[#2d66e6] text-white text-sm font-semibold cursor-pointer"
+                    >
+                      <PhoneIncoming className="w-4 h-4" />
+                      {ringState === 'idle' ? 'Simulate Incoming Call' : 'Ring Again'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRingMuted((m) => !m)}
+                      aria-label={ringMuted ? 'Unmute ringtone' : 'Mute ringtone'}
+                      className="px-3 rounded-xl surface-elevated hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
+                    >
+                      {ringMuted ? (
+                        <VolumeX className="w-4 h-4 text-muted-token" />
+                      ) : (
+                        <Volume2 className="w-4 h-4 text-[#36D9FF]" />
+                      )}
+                    </button>
+                  </div>
+                )}
+
+                {ringState === 'human_answered' && (
+                  <p className="text-xs text-[#22C55E] text-center">
+                    You answered the call directly — AI stayed silent.
+                  </p>
+                )}
+                {ringState === 'ai_taken_over' && (
+                  <p className="text-xs text-[#8257FF] text-center">
+                    AI took over the call! Type below or switch to Gemini Live Mic to talk.
+                  </p>
+                )}
+              </div>
+            ) : mode === 'live_audio' ? (
               <div className="flex gap-2">
                 {!liveConnected ? (
                   <button

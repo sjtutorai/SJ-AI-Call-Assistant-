@@ -15,10 +15,12 @@ import {
 } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { BrandLogo } from './components/BrandLogo';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { WorkspaceProvider } from './lib/workspaceStore';
 import { DashboardView, type NavRoute } from './views/DashboardView';
 import { AgentsView } from './views/AgentsView';
-import { LiveConsoleView } from './views/LiveConsoleView';
+import { LiveConsoleView, type ConsoleMode } from './views/LiveConsoleView';
 import { PhoneNumbersView } from './views/PhoneNumbersView';
 import { KnowledgeBaseView } from './views/KnowledgeBaseView';
 import { CallsView } from './views/CallsView';
@@ -45,6 +47,7 @@ const NAV_ITEMS: NavItem[] = [
 function AppShell() {
   const [route, setRoute] = useState<NavRoute>('dashboard');
   const [testAgentId, setTestAgentId] = useState<string | null>(null);
+  const [liveMode, setLiveMode] = useState<ConsoleMode>('chat');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     const saved = localStorage.getItem('sj_theme');
@@ -64,12 +67,20 @@ function AppShell() {
   const toggleTheme = () => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
 
   const handleNavigate = (next: NavRoute) => {
+    if (next === 'live') setLiveMode('chat');
     setRoute(next);
     setMobileMenuOpen(false);
   };
 
   const handleTestAgent = (agentId: string) => {
     setTestAgentId(agentId);
+    setLiveMode('chat');
+    setRoute('live');
+    setMobileMenuOpen(false);
+  };
+
+  const handleTestRingFlow = () => {
+    setLiveMode('ring_flow');
     setRoute('live');
     setMobileMenuOpen(false);
   };
@@ -79,16 +90,22 @@ function AppShell() {
   let mainContent: ReactNode;
   switch (route) {
     case 'dashboard':
-      mainContent = <DashboardView onNavigate={handleNavigate} onTestAgent={handleTestAgent} />;
+      mainContent = (
+        <DashboardView
+          onNavigate={handleNavigate}
+          onTestAgent={handleTestAgent}
+          onTestRingFlow={handleTestRingFlow}
+        />
+      );
       break;
     case 'agents':
       mainContent = <AgentsView onTestAgent={handleTestAgent} />;
       break;
     case 'live':
-      mainContent = <LiveConsoleView initialAgentId={testAgentId} />;
+      mainContent = <LiveConsoleView initialAgentId={testAgentId} initialMode={liveMode} />;
       break;
     case 'numbers':
-      mainContent = <PhoneNumbersView />;
+      mainContent = <PhoneNumbersView onTestRingFlow={handleTestRingFlow} />;
       break;
     case 'knowledge':
       mainContent = <KnowledgeBaseView />;
@@ -198,6 +215,7 @@ function AppShell() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton />
             <button
               type="button"
               onClick={toggleTheme}
@@ -219,6 +237,7 @@ function AppShell() {
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto pb-20 lg:pb-10">
           {mainContent}
         </main>
+        <OfflineIndicator />
 
         {/* Compact Mobile Bottom Nav */}
         <nav

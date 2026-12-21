@@ -34,6 +34,8 @@ export type VoiceVisualizerState =
   | 'speaking'
   | 'disconnected';
 
+export type AnswerMode = 'ring_then_ai' | 'ai_immediate';
+
 export interface BusinessProfile {
   name: string;
   industry?: string;
@@ -43,8 +45,131 @@ export interface BusinessProfile {
   contactPhone?: string;
   address?: string;
   handoffPhone?: string;
+  registeredNumber?: string;
+  answerMode?: AnswerMode;
+  ringTimeoutSeconds?: number;
   defaultLanguage: LanguageCode;
   dataRetentionDays?: number;
+}
+
+export interface CallRoutingPolicy {
+  answerMode: AnswerMode;
+  registeredNumber: string;
+  ringTimeoutSeconds: number;
+  shouldRingHumanFirst: boolean;
+  aiTakeoverOnNoAnswer: boolean;
+}
+
+export interface CarrierForwardingCodes {
+  noAnswer: string;
+  busy: string;
+  unreachable: string;
+  cancelAll: string;
+  sanitizedNumber: string;
+}
+
+export interface ExotelRingFirstFlow {
+  mode: AnswerMode;
+  steps: Array<{
+    order: number;
+    action: 'ring_registered_number' | 'connect_ai_agent';
+    target?: string;
+    timeoutSeconds?: number;
+    condition: string;
+  }>;
+  takeoverGreetingHint: string;
+}
+
+export function sanitizeDialNumber(raw: string): string {
+  return (raw || '').replace(/[^\d+]/g, '');
+}
+
+export function resolveCallRoutingPolicy(input: {
+  answerMode?: AnswerMode;
+  registeredNumber?: string;
+  ringTimeoutSeconds?: number;
+}): CallRoutingPolicy {
+  const registeredNumber = sanitizeDialNumber(input.registeredNumber || '');
+  const rawTimeout = Number(input.ringTimeoutSeconds ?? 15);
+  const ringTimeoutSeconds = Number.isFinite(rawTimeout)
+    ? Math.max(5, Math.min(45, Math.round(rawTimeout)))
+    : 15;
+  const requestedMode: AnswerMode =
+    input.answerMode === 'ai_immediate' ? 'ai_immediate' : 'ring_then_ai';
+  const shouldRingHumanFirst = requestedMode === 'ring_then_ai' && registeredNumber.length >= 8;
+
+  return {
+    answerMode: requestedMode,
+    registeredNumber,
+    ringTimeoutSeconds,
+    shouldRingHumanFirst,
+    aiTakeoverOnNoAnswer: true,
+  };
+}
+
+export function buildCarrierForwardingCodes(
+  forwardingTargetNumber: string,
+  ringTimeoutSeconds = 15
+): CarrierForwardingCodes | null {
+  const sanitized = sanitizeDialNumber(forwardingTargetNumber);
+  if (sanitized.length < 8) return null;
+  // Standard GSM conditional call forwarding codes supported across Indian carriers (Airtel, Jio, Vi)
+  // Delay on *61* is rounded to nearest 5s bucket (5..30s) per GSM spec
+  const gsmDelay = Math.max(5, Math.min(30, Math.round(ringTimeoutSeconds / 5) * 5));
+  return {
+    noAnswer: `**61*${sanitized}*11*${gsmDelay}#`,
+    busy: `**67*${sanitized}#`,
+    unreachable: `**62*${sanitized}#`,
+    cancelAll: '##002#',
+    sanitizedNumber: sanitized,
+  };
+}
+
+export function buildExotelRingFirstFlow(input: {
+  answerMode?: AnswerMode;
+  registeredNumber?: string;
+  ringTimeoutSeconds?: number;
+  ownerDisplayName?: string;
+  agentName?: string;
+}): ExotelRingFirstFlow {
+  const policy = resolveCallRoutingPolicy(input);
+  const owner = (input.ownerDisplayName || 'the registered person').trim();
+  const agent = (input.agentName || 'AI Assistant').trim();
+
+  if (!policy.shouldRingHumanFirst) {
+    return {
+      mode: 'ai_immediate',
+      steps: [
+        {
+          order: 1,
+          action: 'connect_ai_agent',
+          target: agent,
+          condition: 'Immediately on incoming call',
+        },
+      ],
+      takeoverGreetingHint: `Hello! You have reached ${owner}'s AI assistant, ${agent}. How can I help you today?`,
+    };
+  }
+
+  return {
+    mode: 'ring_then_ai',
+    steps: [
+      {
+        order: 1,
+        action: 'ring_registered_number',
+        target: policy.registeredNumber,
+        timeoutSeconds: policy.ringTimeoutSeconds,
+        condition: 'Incoming call rings registered phone first',
+      },
+      {
+        order: 2,
+        action: 'connect_ai_agent',
+        target: agent,
+        condition: `If unanswered after ${policy.ringTimeoutSeconds}s, busy, or declined`,
+      },
+    ],
+    takeoverGreetingHint: `Hello! ${owner} could not answer right now, so I am ${agent}, their AI assistant. How may I help you?`,
+  };
 }
 
 export interface VoiceAgent {

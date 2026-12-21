@@ -1,0 +1,21 @@
+<svg width="512" height="512" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="sj-bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#101A33" />
+      <stop offset="55%" stop-color="#1E3A8A" />
+      <stop offset="100%" stop-color="#8257FF" />
+    </linearGradient>
+    <linearGradient id="sj-accent" x1="12" y1="16" x2="54" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#36D9FF" />
+      <stop offset="55%" stop-color="#3978FF" />
+      <stop offset="100%" stop-color="#A78BFA" />
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="64" height="64" rx="14" fill="url(#sj-bg)" />
+  <rect x="1.5" y="1.5" width="61" height="61" rx="13" stroke="url(#sj-accent)" stroke-opacity="0.45" stroke-width="1.2" />
+  <path d="M17 44C23.5 51.5 40.5 51.5 47 44" stroke="#36D9FF" stroke-width="2.5" stroke-linecap="round" stroke-opacity="0.78" />
+  <text x="12.5" y="37" fill="#F6F8FF" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-weight="800" font-size="22" letter-spacing="-1">SJ</text>
+  <rect x="40" y="24" width="3" height="10" rx="1.5" fill="#36D9FF" />
+  <rect x="45.5" y="19" width="3" height="20" rx="1.5" fill="#3978FF" />
+  <rect x="51" y="25" width="3" height="8" rx="1.5" fill="#A78BFA" />
+</svg>
