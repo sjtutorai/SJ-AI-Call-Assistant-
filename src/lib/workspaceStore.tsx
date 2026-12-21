@@ -1,0 +1,458 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+  type ReactNode,
+} from 'react';
+import {
+  type AppointmentRequest,
+  type BusinessProfile,
+  type CallRecord,
+  type IntegrationStatus,
+  type KnowledgeBaseDoc,
+  type PhoneNumberRecord,
+  type VoiceAgent,
+  safeId,
+} from './domain';
+
+interface AssistantWorkspaceData {
+  business: BusinessProfile;
+  agents: VoiceAgent[];
+  phoneNumbers: PhoneNumberRecord[];
+  knowledgeBases: KnowledgeBaseDoc[];
+  calls: CallRecord[];
+  appointments: AppointmentRequest[];
+}
+
+const STORAGE_KEY = 'sj_call_ai_assistant_v2';
+const LEGACY_STORAGE_KEY = 'sj_call_ai_workspace_v1';
+
+function createInitialData(): AssistantWorkspaceData {
+  const now = new Date().toISOString();
+  return {
+    business: {
+      name: 'SJ Call AI Assistant',
+      industry: 'Technology & Services',
+      description:
+        'Multilingual AI voice calling assistant supporting English, Kannada, and Hindi.',
+      businessHours: 'Mon–Sat, 9:00 AM – 7:00 PM IST',
+      timezone: 'Asia/Kolkata',
+      contactPhone: '',
+      address: 'Bengaluru, Karnataka, India',
+      handoffPhone: '',
+      defaultLanguage: 'en',
+      dataRetentionDays: 90,
+    },
+    agents: [
+      {
+        id: 'agent_frontdesk_01',
+        name: 'Aarohi Front Desk',
+        description:
+          'Multilingual receptionist for appointment enquiries, business hours, and FAQs.',
+        purpose: 'Inbound call answering and appointment scheduling',
+        personality: 'Professional',
+        defaultLanguage: 'en',
+        autoDetectLanguage: true,
+        supportedLanguages: ['en', 'kn', 'hi'],
+        voiceName: 'Zephyr',
+        greeting:
+          'Namaskara! I am Aarohi, your AI voice assistant. I can help you in English, Kannada, or Hindi. How may I assist you today?',
+        instructions:
+          'Greet callers politely, answer verified FAQs from the knowledge base, check appointment requests, and ask clear clarifying questions. Never invent pricing or medical advice.',
+        afterHoursGreeting:
+          'Thank you for calling. Our office is currently closed. Please leave your preferred callback time and I will note it for our team.',
+        fallbackMessage:
+          'I want to make sure you get accurate help. Would you like me to request a human callback from our team?',
+        handoffEnabled: true,
+        handoffDestination: '',
+        maxDurationSeconds: 600,
+        businessHours: 'Mon–Sat, 9:00 AM – 7:00 PM IST',
+        status: 'active',
+        createdAt: now,
+        updatedAt: now,
+      },
+    ],
+    phoneNumbers: [],
+    knowledgeBases: [],
+    calls: [],
+    appointments: [],
+  };
+}
+
+function loadInitialData(): AssistantWorkspaceData {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      return JSON.parse(raw) as AssistantWorkspaceData;
+    }
+    const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (legacyRaw) {
+      const legacy = JSON.parse(legacyRaw) as Partial<{
+        organization: Partial<BusinessProfile>;
+        agents: VoiceAgent[];
+        phoneNumbers: PhoneNumberRecord[];
+        knowledgeBases: KnowledgeBaseDoc[];
+        calls: CallRecord[];
+        appointments: AppointmentRequest[];
+      }>;
+      const defaults = createInitialData();
+      const org = legacy.organization;
+      return {
+        business: {
+          name: org?.name || defaults.business.name,
+          industry: org?.industry ?? defaults.business.industry,
+          description: org?.description ?? defaults.business.description,
+          businessHours: org?.businessHours ?? defaults.business.businessHours,
+          timezone: org?.timezone ?? defaults.business.timezone,
+          contactPhone: org?.contactPhone ?? defaults.business.contactPhone,
+          address: org?.address ?? defaults.business.address,
+          handoffPhone: org?.handoffPhone ?? defaults.business.handoffPhone,
+          defaultLanguage: org?.defaultLanguage ?? defaults.business.defaultLanguage,
+          dataRetentionDays: org?.dataRetentionDays ?? defaults.business.dataRetentionDays,
+        },
+        agents: Array.isArray(legacy.agents) && legacy.agents.length > 0 ? legacy.agents : defaults.agents,
+        phoneNumbers: Array.isArray(legacy.phoneNumbers) ? legacy.phoneNumbers : [],
+        knowledgeBases: Array.isArray(legacy.knowledgeBases) ? legacy.knowledgeBases : [],
+        calls: Array.isArray(legacy.calls) ? legacy.calls : [],
+        appointments: Array.isArray(legacy.appointments) ? legacy.appointments : [],
+      };
+    }
+  } catch {
+    // Fallback to initial data
+  }
+  return createInitialData();
+}
+
+function saveData(data: AssistantWorkspaceData) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+interface WorkspaceContextValue {
+  business: BusinessProfile;
+  agents: VoiceAgent[];
+  phoneNumbers: PhoneNumberRecord[];
+  knowledgeBases: KnowledgeBaseDoc[];
+  calls: CallRecord[];
+  appointments: AppointmentRequest[];
+  integrations: IntegrationStatus[];
+
+  refreshIntegrations: () => Promise<void>;
+  updateBusiness: (updates: Partial<BusinessProfile>) => void;
+
+  saveAgent: (
+    agent: Omit<VoiceAgent, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }
+  ) => Promise<VoiceAgent>;
+  setAgentStatus: (agentId: string, status: VoiceAgent['status']) => Promise<void>;
+  duplicateAgent: (agentId: string) => Promise<void>;
+  deleteAgent: (agentId: string) => Promise<void>;
+
+  addPhoneNumber: (payload: {
+    number: string;
+    label: string;
+    assignedAgentId?: string;
+  }) => Promise<void>;
+  updatePhoneNumber: (id: string, updates: Partial<PhoneNumberRecord>) => Promise<void>;
+  deletePhoneNumber: (id: string) => Promise<void>;
+
+  addKnowledgeDoc: (docInput: Omit<KnowledgeBaseDoc, 'createdAt' | 'updatedAt'>) => Promise<void>;
+  updateKnowledgeDoc: (id: string, updates: Partial<KnowledgeBaseDoc>) => Promise<void>;
+  deleteKnowledgeDoc: (id: string) => Promise<void>;
+
+  addCallRecord: (callInput: Omit<CallRecord, 'createdAt'>) => Promise<void>;
+  rateCall: (callId: string, rating: number) => Promise<void>;
+  deleteCall: (callId: string) => Promise<void>;
+
+  addAppointment: (
+    input: Omit<AppointmentRequest, 'id' | 'createdAt' | 'status'>
+  ) => Promise<void>;
+  updateAppointmentStatus: (id: string, status: AppointmentRequest['status']) => Promise<void>;
+}
+
+const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
+
+export function WorkspaceProvider({ children }: { children: ReactNode }) {
+  const [data, setData] = useState<AssistantWorkspaceData>(() => loadInitialData());
+  const [integrations, setIntegrations] = useState<IntegrationStatus[]>([]);
+
+  const persist = useCallback(
+    (updater: (prev: AssistantWorkspaceData) => AssistantWorkspaceData) => {
+      setData((prev) => {
+        const next = updater(prev);
+        saveData(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const refreshIntegrations = useCallback(async () => {
+    try {
+      const res = await fetch('/api/v1/integrations/status');
+      if (res.ok) {
+        const json = (await res.json()) as { integrations?: IntegrationStatus[] };
+        setIntegrations(json.integrations ?? []);
+      }
+    } catch {
+      // Offline or server restarting
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshIntegrations();
+  }, [refreshIntegrations]);
+
+  const updateBusiness = useCallback(
+    (updates: Partial<BusinessProfile>) => {
+      persist((prev) => ({
+        ...prev,
+        business: { ...prev.business, ...updates },
+      }));
+    },
+    [persist]
+  );
+
+  const saveAgent = useCallback(
+    async (
+      input: Omit<VoiceAgent, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }
+    ): Promise<VoiceAgent> => {
+      const now = new Date().toISOString();
+      const id = input.id && input.id.trim() ? input.id : safeId('agent');
+      const existing = data.agents.find((a) => a.id === id);
+      const agent: VoiceAgent = {
+        ...input,
+        id,
+        createdAt: existing?.createdAt || now,
+        updatedAt: now,
+      };
+      persist((prev) => ({
+        ...prev,
+        agents: existing
+          ? prev.agents.map((a) => (a.id === id ? agent : a))
+          : [agent, ...prev.agents],
+      }));
+      return agent;
+    },
+    [data.agents, persist]
+  );
+
+  const setAgentStatus = useCallback(
+    async (agentId: string, status: VoiceAgent['status']) => {
+      const target = data.agents.find((a) => a.id === agentId);
+      if (!target) return;
+      await saveAgent({ ...target, status });
+    },
+    [data.agents, saveAgent]
+  );
+
+  const duplicateAgent = useCallback(
+    async (agentId: string) => {
+      const target = data.agents.find((a) => a.id === agentId);
+      if (!target) return;
+      await saveAgent({
+        ...target,
+        id: safeId('agent'),
+        name: `${target.name} (Copy)`,
+        status: 'inactive',
+      });
+    },
+    [data.agents, saveAgent]
+  );
+
+  const deleteAgent = useCallback(
+    async (agentId: string) => {
+      persist((prev) => ({
+        ...prev,
+        agents: prev.agents.filter((a) => a.id !== agentId),
+      }));
+    },
+    [persist]
+  );
+
+  const addPhoneNumber = useCallback(
+    async (payload: { number: string; label: string; assignedAgentId?: string }) => {
+      const now = new Date().toISOString();
+      const exotelConfigured = integrations.find((i) => i.id === 'exotel')?.configured ?? false;
+      const record: PhoneNumberRecord = {
+        id: safeId('phone'),
+        number: payload.number.trim(),
+        label: payload.label.trim(),
+        provider: 'exotel',
+        assignedAgentId: payload.assignedAgentId || '',
+        status: exotelConfigured ? 'connected' : 'pending_configuration',
+        createdAt: now,
+        updatedAt: now,
+      };
+      persist((prev) => ({ ...prev, phoneNumbers: [record, ...prev.phoneNumbers] }));
+    },
+    [integrations, persist]
+  );
+
+  const updatePhoneNumber = useCallback(
+    async (id: string, updates: Partial<PhoneNumberRecord>) => {
+      const now = new Date().toISOString();
+      persist((prev) => ({
+        ...prev,
+        phoneNumbers: prev.phoneNumbers.map((p) =>
+          p.id === id ? { ...p, ...updates, updatedAt: now } : p
+        ),
+      }));
+    },
+    [persist]
+  );
+
+  const deletePhoneNumber = useCallback(
+    async (id: string) => {
+      persist((prev) => ({
+        ...prev,
+        phoneNumbers: prev.phoneNumbers.filter((p) => p.id !== id),
+      }));
+    },
+    [persist]
+  );
+
+  const addKnowledgeDoc = useCallback(
+    async (docInput: Omit<KnowledgeBaseDoc, 'createdAt' | 'updatedAt'>) => {
+      const now = new Date().toISOString();
+      const record: KnowledgeBaseDoc = {
+        ...docInput,
+        createdAt: now,
+        updatedAt: now,
+      };
+      persist((prev) => ({
+        ...prev,
+        knowledgeBases: [record, ...prev.knowledgeBases],
+      }));
+    },
+    [persist]
+  );
+
+  const updateKnowledgeDoc = useCallback(
+    async (id: string, updates: Partial<KnowledgeBaseDoc>) => {
+      const now = new Date().toISOString();
+      persist((prev) => ({
+        ...prev,
+        knowledgeBases: prev.knowledgeBases.map((k) =>
+          k.id === id ? { ...k, ...updates, updatedAt: now } : k
+        ),
+      }));
+    },
+    [persist]
+  );
+
+  const deleteKnowledgeDoc = useCallback(
+    async (id: string) => {
+      persist((prev) => ({
+        ...prev,
+        knowledgeBases: prev.knowledgeBases.filter((k) => k.id !== id),
+      }));
+    },
+    [persist]
+  );
+
+  const addCallRecord = useCallback(
+    async (callInput: Omit<CallRecord, 'createdAt'>) => {
+      const record: CallRecord = {
+        ...callInput,
+        createdAt: new Date().toISOString(),
+      };
+      persist((prev) => ({
+        ...prev,
+        calls: [record, ...prev.calls],
+      }));
+    },
+    [persist]
+  );
+
+  const rateCall = useCallback(
+    async (callId: string, rating: number) => {
+      persist((prev) => ({
+        ...prev,
+        calls: prev.calls.map((c) => (c.id === callId ? { ...c, feedbackRating: rating } : c)),
+      }));
+    },
+    [persist]
+  );
+
+  const deleteCall = useCallback(
+    async (callId: string) => {
+      persist((prev) => ({
+        ...prev,
+        calls: prev.calls.filter((c) => c.id !== callId),
+      }));
+    },
+    [persist]
+  );
+
+  const addAppointment = useCallback(
+    async (input: Omit<AppointmentRequest, 'id' | 'createdAt' | 'status'>) => {
+      const record: AppointmentRequest = {
+        ...input,
+        id: safeId('appt'),
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      };
+      persist((prev) => ({
+        ...prev,
+        appointments: [record, ...prev.appointments],
+      }));
+    },
+    [persist]
+  );
+
+  const updateAppointmentStatus = useCallback(
+    async (id: string, status: AppointmentRequest['status']) => {
+      persist((prev) => ({
+        ...prev,
+        appointments: prev.appointments.map((a) => (a.id === id ? { ...a, status } : a)),
+      }));
+    },
+    [persist]
+  );
+
+  return (
+    <WorkspaceContext.Provider
+      value={{
+        business: data.business,
+        agents: data.agents,
+        phoneNumbers: data.phoneNumbers,
+        knowledgeBases: data.knowledgeBases,
+        calls: data.calls,
+        appointments: data.appointments,
+        integrations,
+        refreshIntegrations,
+        updateBusiness,
+        saveAgent,
+        setAgentStatus,
+        duplicateAgent,
+        deleteAgent,
+        addPhoneNumber,
+        updatePhoneNumber,
+        deletePhoneNumber,
+        addKnowledgeDoc,
+        updateKnowledgeDoc,
+        deleteKnowledgeDoc,
+        addCallRecord,
+        rateCall,
+        deleteCall,
+        addAppointment,
+        updateAppointmentStatus,
+      }}
+    >
+      {children}
+    </WorkspaceContext.Provider>
+  );
+}
+
+export function useWorkspace() {
+  const ctx = useContext(WorkspaceContext);
+  if (!ctx) {
+    throw new Error('useWorkspace must be used inside WorkspaceProvider');
+  }
+  return ctx;
+}

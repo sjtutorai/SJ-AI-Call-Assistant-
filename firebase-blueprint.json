@@ -1,0 +1,242 @@
+{
+  "entities": {
+    "User": {
+      "title": "User Profile",
+      "description": "Authenticated user profile with PII isolated to owner and platform admins.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "accountType": { "type": "string", "enum": ["individual", "business"] },
+        "preferredLanguage": { "type": "string", "enum": ["en", "kn", "hi"] },
+        "activeOrgId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "planId": { "type": "string", "enum": ["free", "starter", "professional", "business", "enterprise"] },
+        "onboardingCompleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "accountType", "preferredLanguage", "planId", "onboardingCompleted", "createdAt", "updatedAt"]
+    },
+    "Organization": {
+      "title": "Organization",
+      "description": "Isolated tenant container for Individual or Business account.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "accountType": { "type": "string", "enum": ["individual", "business"] },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "industry": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "businessHours": { "type": "string", "maxLength": 400 },
+        "timezone": { "type": "string", "maxLength": 64 },
+        "contactPhone": { "type": "string", "maxLength": 32 },
+        "contactEmail": { "type": "string", "maxLength": 254 },
+        "address": { "type": "string", "maxLength": 400 },
+        "handoffPhone": { "type": "string", "maxLength": 32 },
+        "defaultLanguage": { "type": "string", "enum": ["en", "kn", "hi"] },
+        "planId": { "type": "string", "enum": ["free", "starter", "professional", "business", "enterprise"] },
+        "dataRetentionDays": { "type": "number" },
+        "recordingConsentDefault": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "accountType", "ownerId", "defaultLanguage", "planId", "createdAt", "updatedAt"]
+    },
+    "Member": {
+      "title": "Organization Member",
+      "description": "RBAC membership document inside an organization.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["owner", "admin", "member"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "createdAt"]
+    },
+    "Agent": {
+      "title": "AI Voice Agent",
+      "description": "Configured multilingual AI voice calling agent.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 500 },
+        "purpose": { "type": "string", "maxLength": 200 },
+        "personality": { "type": "string", "enum": ["Professional", "Friendly", "Formal", "Helpful", "Customer Support", "Custom"] },
+        "defaultLanguage": { "type": "string", "enum": ["en", "kn", "hi"] },
+        "autoDetectLanguage": { "type": "boolean" },
+        "supportedLanguages": { "type": "array" },
+        "voiceName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "greeting": { "type": "string", "minLength": 1, "maxLength": 800 },
+        "instructions": { "type": "string", "maxLength": 4000 },
+        "afterHoursGreeting": { "type": "string", "maxLength": 800 },
+        "fallbackMessage": { "type": "string", "maxLength": 800 },
+        "handoffEnabled": { "type": "boolean" },
+        "handoffDestination": { "type": "string", "maxLength": 40 },
+        "maxDurationSeconds": { "type": "number" },
+        "businessHours": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["active", "inactive", "archived"] },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "personality", "defaultLanguage", "autoDetectLanguage", "voiceName", "greeting", "status", "ownerId", "createdAt", "updatedAt"]
+    },
+    "PhoneNumber": {
+      "title": "Phone Number",
+      "description": "Indian telephony number linked to an organization and optional agent.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "number": { "type": "string", "minLength": 5, "maxLength": 24 },
+        "provider": { "type": "string", "enum": ["exotel", "custom"] },
+        "label": { "type": "string", "maxLength": 100 },
+        "assignedAgentId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["pending_configuration", "connected", "inactive"] },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "number", "provider", "status", "ownerId", "createdAt", "updatedAt"]
+    },
+    "KnowledgeBaseDoc": {
+      "title": "Knowledge Base Document",
+      "description": "Indexed document metadata and bounded text chunks for retrieval-based QA.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "mimeType": { "type": "string", "maxLength": 120 },
+        "sizeBytes": { "type": "number" },
+        "status": { "type": "string", "enum": ["processing", "indexed", "failed"] },
+        "chunkCount": { "type": "number" },
+        "excerpt": { "type": "string", "maxLength": 2000 },
+        "assignedAgentIds": { "type": "array" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "fileName", "status", "chunkCount", "ownerId", "createdAt", "updatedAt"]
+    },
+    "CallRecord": {
+      "title": "Call Record",
+      "description": "Recorded call session metadata, AI summary, and consent-gated transcript.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "callerNumber": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "calledNumber": { "type": "string", "maxLength": 64 },
+        "agentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "agentName": { "type": "string", "maxLength": 100 },
+        "source": { "type": "string", "enum": ["gemini_live_test", "gemini_voice_chat", "exotel_inbound"] },
+        "status": { "type": "string", "enum": ["Incoming", "Routing", "Answering", "Connecting", "Active", "Handoff Requested", "Transferred", "Completed", "Failed", "Rejected", "Timed Out"] },
+        "language": { "type": "string", "enum": ["en", "kn", "hi"] },
+        "durationSeconds": { "type": "number" },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "consentGranted": { "type": "boolean" },
+        "recordingEnabled": { "type": "boolean" },
+        "handoffRequested": { "type": "boolean" },
+        "sentiment": { "type": "string", "enum": ["positive", "neutral", "negative"] },
+        "feedbackRating": { "type": "number" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "callerNumber", "agentId", "source", "status", "language", "durationSeconds", "consentGranted", "recordingEnabled", "ownerId", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Event notification without private caller details in previews by default.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["call_completed", "call_failed", "handoff_requested", "agent_deactivated", "telephony_notice", "usage_warning", "security"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "message": { "type": "string", "maxLength": 500 },
+        "read": { "type": "boolean" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "type", "title", "read", "ownerId", "createdAt"]
+    },
+    "AppointmentRequest": {
+      "title": "Appointment Request",
+      "description": "Booking created by authorized Gemini tool calling.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "contact": { "type": "string", "maxLength": 120 },
+        "requestedDate": { "type": "string", "maxLength": 64 },
+        "requestedTime": { "type": "string", "maxLength": 64 },
+        "reason": { "type": "string", "maxLength": 500 },
+        "agentId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "cancelled"] },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "customerName", "requestedDate", "requestedTime", "status", "ownerId", "createdAt"]
+    },
+    "SupportTicket": {
+      "title": "Support Ticket",
+      "description": "Customer support request submitted from Help & Support.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "category": { "type": "string", "enum": ["telephony", "ai_agent", "billing", "security", "general"] },
+        "status": { "type": "string", "enum": ["open", "in_progress", "resolved"] },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "subject", "message", "category", "status", "ownerId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Owner-isolated user profile documents."
+    },
+    "/organizations/{orgId}": {
+      "schema": { "$ref": "#/entities/Organization" },
+      "description": "Tenant organization root documents."
+    },
+    "/organizations/{orgId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/Member" },
+      "description": "RBAC membership records."
+    },
+    "/organizations/{orgId}/agents/{agentId}": {
+      "schema": { "$ref": "#/entities/Agent" },
+      "description": "AI voice agents belonging to an organization."
+    },
+    "/organizations/{orgId}/phoneNumbers/{phoneId}": {
+      "schema": { "$ref": "#/entities/PhoneNumber" },
+      "description": "Phone numbers provisioned or pending Exotel configuration."
+    },
+    "/organizations/{orgId}/knowledgeBases/{kbId}": {
+      "schema": { "$ref": "#/entities/KnowledgeBaseDoc" },
+      "description": "Uploaded knowledge base document metadata."
+    },
+    "/organizations/{orgId}/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallRecord" },
+      "description": "Call history logs, summaries, and consent-controlled transcripts."
+    },
+    "/organizations/{orgId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Privacy-safe event notifications."
+    },
+    "/organizations/{orgId}/appointments/{appointmentId}": {
+      "schema": { "$ref": "#/entities/AppointmentRequest" },
+      "description": "Appointment requests generated via AI tools."
+    },
+    "/organizations/{orgId}/supportTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "User support tickets."
+    }
+  }
+}

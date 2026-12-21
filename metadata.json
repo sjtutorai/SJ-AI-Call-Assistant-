@@ -1,0 +1,6 @@
+{
+  "name": "SJ Call AI Assistant",
+  "description": "Production-ready multilingual AI voice calling SaaS platform supporting Kannada, Hindi, and English with Gemini Live, AI Agent Studio, Knowledge Base, Call Analytics, and Exotel telephony integration.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

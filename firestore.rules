@@ -1,0 +1,435 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Hardened Global Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isPlatformAdmin() {
+      return isVerified() && exists(/databases/$(database)/documents/platformAdmins/$(request.auth.uid));
+    }
+
+    function memberPath(orgId, uid) {
+      return /databases/$(database)/documents/organizations/$(orgId)/members/$(uid);
+    }
+
+    function isOrgMember(orgId) {
+      return isSignedIn() && exists(memberPath(orgId, request.auth.uid));
+    }
+
+    function isOrgOwnerOrAdmin(orgId) {
+      return isSignedIn() && exists(memberPath(orgId, request.auth.uid)) &&
+        get(memberPath(orgId, request.auth.uid)).data.role in ['owner', 'admin'];
+    }
+
+    function isOrgOwner(orgId) {
+      return isSignedIn() && exists(/databases/$(database)/documents/organizations/$(orgId)) &&
+        get(/databases/$(database)/documents/organizations/$(orgId)).data.ownerId == request.auth.uid;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUser(data) {
+      return data.uid is string && data.uid == request.auth.uid && isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.accountType in ['individual', 'business'] &&
+        data.preferredLanguage in ['en', 'kn', 'hi'] &&
+        data.planId in ['free', 'starter', 'professional', 'business', 'enterprise'] &&
+        data.onboardingCompleted is bool &&
+        (!('activeOrgId' in data) || (data.activeOrgId is string && isValidId(data.activeOrgId))) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOrganization(data) {
+      return data.id is string && isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
+        data.accountType in ['individual', 'business'] &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.defaultLanguage in ['en', 'kn', 'hi'] &&
+        data.planId in ['free', 'starter', 'professional', 'business', 'enterprise'] &&
+        (!('industry' in data) || (data.industry is string && data.industry.size() <= 100)) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 1000)) &&
+        (!('businessHours' in data) || (data.businessHours is string && data.businessHours.size() <= 400)) &&
+        (!('timezone' in data) || (data.timezone is string && data.timezone.size() <= 64)) &&
+        (!('contactPhone' in data) || (data.contactPhone is string && data.contactPhone.size() <= 32)) &&
+        (!('contactEmail' in data) || (data.contactEmail is string && data.contactEmail.size() <= 254)) &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 400)) &&
+        (!('handoffPhone' in data) || (data.handoffPhone is string && data.handoffPhone.size() <= 32)) &&
+        (!('dataRetentionDays' in data) || (data.dataRetentionDays is number && data.dataRetentionDays >= 7 && data.dataRetentionDays <= 365)) &&
+        (!('recordingConsentDefault' in data) || data.recordingConsentDefault is bool) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data) {
+      return data.uid is string && isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.role in ['owner', 'admin', 'member'] &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 254)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAgent(data) {
+      return data.id is string && isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.personality in ['Professional', 'Friendly', 'Formal', 'Helpful', 'Customer Support', 'Custom'] &&
+        data.defaultLanguage in ['en', 'kn', 'hi'] &&
+        data.autoDetectLanguage is bool &&
+        data.voiceName is string && data.voiceName.size() >= 1 && data.voiceName.size() <= 64 &&
+        data.greeting is string && data.greeting.size() >= 1 && data.greeting.size() <= 800 &&
+        data.status in ['active', 'inactive', 'archived'] &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 500)) &&
+        (!('purpose' in data) || (data.purpose is string && data.purpose.size() <= 200)) &&
+        (!('supportedLanguages' in data) || (data.supportedLanguages is list && data.supportedLanguages.size() <= 5 && data.supportedLanguages.hasOnly(['en', 'kn', 'hi']))) &&
+        (!('instructions' in data) || (data.instructions is string && data.instructions.size() <= 4000)) &&
+        (!('afterHoursGreeting' in data) || (data.afterHoursGreeting is string && data.afterHoursGreeting.size() <= 800)) &&
+        (!('fallbackMessage' in data) || (data.fallbackMessage is string && data.fallbackMessage.size() <= 800)) &&
+        (!('handoffEnabled' in data) || data.handoffEnabled is bool) &&
+        (!('handoffDestination' in data) || (data.handoffDestination is string && data.handoffDestination.size() <= 40)) &&
+        (!('maxDurationSeconds' in data) || (data.maxDurationSeconds is number && data.maxDurationSeconds >= 30 && data.maxDurationSeconds <= 3600)) &&
+        (!('businessHours' in data) || (data.businessHours is string && data.businessHours.size() <= 300)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPhoneNumber(data) {
+      return data.id is string && isValidId(data.id) &&
+        data.number is string && data.number.size() >= 5 && data.number.size() <= 24 &&
+        data.provider in ['exotel', 'custom'] &&
+        data.status in ['pending_configuration', 'connected', 'inactive'] &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        (!('label' in data) || (data.label is string && data.label.size() <= 100)) &&
+        (!('assignedAgentId' in data) || (data.assignedAgentId is string && data.assignedAgentId.size() <= 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidKnowledgeBase(data) {
+      return data.id is string && isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200 &&
+        data.status in ['processing', 'indexed', 'failed'] &&
+        data.chunkCount is number && data.chunkCount >= 0 && data.chunkCount <= 5000 &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        (!('mimeType' in data) || (data.mimeType is string && data.mimeType.size() <= 120)) &&
+        (!('sizeBytes' in data) || (data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 20971520)) &&
+        (!('excerpt' in data) || (data.excerpt is string && data.excerpt.size() <= 2000)) &&
+        (!('assignedAgentIds' in data) || (data.assignedAgentIds is list && data.assignedAgentIds.size() <= 20 && (data.assignedAgentIds.size() == 0 || data.assignedAgentIds[0] is string))) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCallRecord(data) {
+      return data.id is string && isValidId(data.id) &&
+        data.callerNumber is string && data.callerNumber.size() >= 1 && data.callerNumber.size() <= 64 &&
+        data.agentId is string && data.agentId.size() >= 1 && data.agentId.size() <= 128 &&
+        data.source in ['gemini_live_test', 'gemini_voice_chat', 'exotel_inbound'] &&
+        data.status in ['Incoming', 'Routing', 'Answering', 'Connecting', 'Active', 'Handoff Requested', 'Transferred', 'Completed', 'Failed', 'Rejected', 'Timed Out'] &&
+        data.language in ['en', 'kn', 'hi'] &&
+        data.durationSeconds is number && data.durationSeconds >= 0 && data.durationSeconds <= 14400 &&
+        data.consentGranted is bool &&
+        data.recordingEnabled is bool &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        (!('calledNumber' in data) || (data.calledNumber is string && data.calledNumber.size() <= 64)) &&
+        (!('agentName' in data) || (data.agentName is string && data.agentName.size() <= 100)) &&
+        (!('summary' in data) || (data.summary is string && data.summary.size() <= 2000)) &&
+        (!('handoffRequested' in data) || data.handoffRequested is bool) &&
+        (!('sentiment' in data) || data.sentiment in ['positive', 'neutral', 'negative']) &&
+        (!('feedbackRating' in data) || (data.feedbackRating is number && data.feedbackRating >= 1 && data.feedbackRating <= 5)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.id is string && isValidId(data.id) &&
+        data.type in ['call_completed', 'call_failed', 'handoff_requested', 'agent_deactivated', 'telephony_notice', 'usage_warning', 'security'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.read is bool &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        (!('message' in data) || (data.message is string && data.message.size() <= 500)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAppointment(data) {
+      return data.id is string && isValidId(data.id) &&
+        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
+        data.requestedDate is string && data.requestedDate.size() >= 1 && data.requestedDate.size() <= 64 &&
+        data.requestedTime is string && data.requestedTime.size() >= 1 && data.requestedTime.size() <= 64 &&
+        data.status in ['pending', 'confirmed', 'cancelled'] &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        (!('contact' in data) || (data.contact is string && data.contact.size() <= 120)) &&
+        (!('reason' in data) || (data.reason is string && data.reason.size() <= 500)) &&
+        (!('agentId' in data) || (data.agentId is string && data.agentId.size() <= 128)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidTicket(data) {
+      return data.id is string && isValidId(data.id) &&
+        data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 160 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 2000 &&
+        data.category in ['telephony', 'ai_agent', 'billing', 'security', 'general'] &&
+        data.status in ['open', 'in_progress', 'resolved'] &&
+        data.ownerId is string && isValidId(data.ownerId) &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Platform Admins (Read-only lookup) ---
+    match /platformAdmins/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && uid == request.auth.uid;
+      allow list, write: if false;
+    }
+
+    // --- Users (Owner-only PII Isolation) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (userId == request.auth.uid || isPlatformAdmin());
+      allow list: if isPlatformAdmin();
+      allow create: if isVerified() && isValidId(userId) && userId == request.auth.uid &&
+        incoming().keys().hasAll(['uid', 'email', 'displayName', 'accountType', 'preferredLanguage', 'planId', 'onboardingCompleted', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uid', 'email', 'displayName', 'accountType', 'preferredLanguage', 'activeOrgId', 'planId', 'onboardingCompleted', 'createdAt', 'updatedAt']) &&
+        isValidUser(incoming()) &&
+        incoming().planId == 'free' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(userId) && isValidUser(incoming()) &&
+        userId == request.auth.uid &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'accountType', 'preferredLanguage', 'activeOrgId', 'onboardingCompleted', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // --- Organizations & Tenant Subcollections ---
+    match /organizations/{orgId} {
+      allow get: if isValidId(orgId) && (isOrgMember(orgId) || isPlatformAdmin());
+      allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(orgId) &&
+        incoming().keys().hasAll(['id', 'name', 'accountType', 'ownerId', 'defaultLanguage', 'planId', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['id', 'name', 'accountType', 'ownerId', 'industry', 'description', 'businessHours', 'timezone', 'contactPhone', 'contactEmail', 'address', 'handoffPhone', 'defaultLanguage', 'planId', 'dataRetentionDays', 'recordingConsentDefault', 'createdAt', 'updatedAt']) &&
+        isValidOrganization(incoming()) &&
+        incoming().id == orgId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().planId == 'free' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(memberPath(orgId, request.auth.uid));
+      allow update: if isVerified() && isValidId(orgId) && isValidOrganization(incoming()) &&
+        (isOrgOwnerOrAdmin(orgId) || isPlatformAdmin()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'accountType', 'industry', 'description', 'businessHours', 'timezone', 'contactPhone', 'contactEmail', 'address', 'handoffPhone', 'defaultLanguage', 'dataRetentionDays', 'recordingConsentDefault', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(orgId) && isOrgOwner(orgId);
+
+      // Members RBAC Subcollection
+      match /members/{memberId} {
+        allow get: if isValidId(orgId) && isValidId(memberId) && (isOrgMember(orgId) || isPlatformAdmin());
+        allow list: if isValidId(orgId) && isOrgMember(orgId);
+        allow create: if isVerified() && isValidId(orgId) && isValidId(memberId) &&
+          incoming().keys().hasAll(['uid', 'displayName', 'role', 'createdAt']) &&
+          incoming().keys().hasOnly(['uid', 'email', 'displayName', 'role', 'createdAt']) &&
+          isValidMember(incoming()) &&
+          incoming().uid == memberId &&
+          incoming().createdAt == request.time &&
+          (
+            (memberId == request.auth.uid && incoming().role == 'owner' &&
+              getAfter(/databases/$(database)/documents/organizations/$(orgId)).data.ownerId == request.auth.uid) ||
+            (isOrgOwnerOrAdmin(orgId) && incoming().role in ['admin', 'member'])
+          );
+        allow update: if isVerified() && isValidId(orgId) && isValidId(memberId) &&
+          isValidMember(incoming()) &&
+          (isOrgOwner(orgId) || isPlatformAdmin()) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          existing().role != 'owner' &&
+          incoming().role in ['admin', 'member'] &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role']);
+        allow delete: if isVerified() && isValidId(orgId) && isValidId(memberId) &&
+          isOrgOwnerOrAdmin(orgId) && memberId != request.auth.uid && existing().role != 'owner';
+      }
+
+      // AI Agents
+      match /agents/{agentId} {
+        allow get: if isValidId(orgId) && isValidId(agentId) && (isOrgMember(orgId) || isPlatformAdmin());
+        allow list: if isValidId(orgId) && isOrgMember(orgId);
+        allow create: if isVerified() && isValidId(orgId) && isValidId(agentId) &&
+          incoming().keys().hasAll(['id', 'name', 'personality', 'defaultLanguage', 'autoDetectLanguage', 'voiceName', 'greeting', 'status', 'ownerId', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['id', 'name', 'description', 'purpose', 'personality', 'defaultLanguage', 'autoDetectLanguage', 'supportedLanguages', 'voiceName', 'greeting', 'instructions', 'afterHoursGreeting', 'fallbackMessage', 'handoffEnabled', 'handoffDestination', 'maxDurationSeconds', 'businessHours', 'status', 'ownerId', 'createdAt', 'updatedAt']) &&
+          isValidAgent(incoming()) &&
+          incoming().id == agentId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isOrgMember(orgId);
+        allow update: if isVerified() && isValidId(orgId) && isValidId(agentId) &&
+          isValidAgent(incoming()) &&
+          isOrgMember(orgId) &&
+          incoming().id == existing().id &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'purpose', 'personality', 'defaultLanguage', 'autoDetectLanguage', 'supportedLanguages', 'voiceName', 'greeting', 'instructions', 'afterHoursGreeting', 'fallbackMessage', 'handoffEnabled', 'handoffDestination', 'maxDurationSeconds', 'businessHours', 'status', 'updatedAt']);
+        allow delete: if isVerified() && isValidId(orgId) && isValidId(agentId) && isOrgOwnerOrAdmin(orgId);
+      }
+
+      // Phone Numbers
+      match /phoneNumbers/{phoneId} {
+        allow get: if isValidId(orgId) && isValidId(phoneId) && (isOrgMember(orgId) || isPlatformAdmin());
+        allow list: if isValidId(orgId) && isOrgMember(orgId);
+        allow create: if isVerified() && isValidId(orgId) && isValidId(phoneId) &&
+          incoming().keys().hasAll(['id', 'number', 'provider', 'status', 'ownerId', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['id', 'number', 'provider', 'label', 'assignedAgentId', 'status', 'ownerId', 'createdAt', 'updatedAt']) &&
+          isValidPhoneNumber(incoming()) &&
+          incoming().id == phoneId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isOrgMember(orgId);
+        allow update: if isVerified() && isValidId(orgId) && isValidId(phoneId) &&
+          isValidPhoneNumber(incoming()) &&
+          isOrgOwnerOrAdmin(orgId) &&
+          incoming().id == existing().id &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['label', 'assignedAgentId', 'status', 'updatedAt']);
+        allow delete: if isVerified() && isValidId(orgId) && isValidId(phoneId) && isOrgOwnerOrAdmin(orgId);
+      }
+
+      // Knowledge Base Documents
+      match /knowledgeBases/{kbId} {
+        allow get: if isValidId(orgId) && isValidId(kbId) && (isOrgMember(orgId) || isPlatformAdmin());
+        allow list: if isValidId(orgId) && isOrgMember(orgId);
+        allow create: if isVerified() && isValidId(orgId) && isValidId(kbId) &&
+          incoming().keys().hasAll(['id', 'title', 'fileName', 'status', 'chunkCount', 'ownerId', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['id', 'title', 'fileName', 'mimeType', 'sizeBytes', 'status', 'chunkCount', 'excerpt', 'assignedAgentIds', 'ownerId', 'createdAt', 'updatedAt']) &&
+          isValidKnowledgeBase(incoming()) &&
+          incoming().id == kbId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isOrgMember(orgId);
+        allow update: if isVerified() && isValidId(orgId) && isValidId(kbId) &&
+          isValidKnowledgeBase(incoming()) &&
+          isOrgMember(orgId) &&
+          incoming().id == existing().id &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'status', 'chunkCount', 'excerpt', 'assignedAgentIds', 'updatedAt']);
+        allow delete: if isVerified() && isValidId(orgId) && isValidId(kbId) && isOrgMember(orgId);
+      }
+
+      // Call Records (with terminal state lock)
+      match /calls/{callId} {
+        allow get: if isValidId(orgId) && isValidId(callId) && (isOrgMember(orgId) || isPlatformAdmin());
+        allow list: if isValidId(orgId) && isOrgMember(orgId);
+        allow create: if isVerified() && isValidId(orgId) && isValidId(callId) &&
+          incoming().keys().hasAll(['id', 'callerNumber', 'agentId', 'source', 'status', 'language', 'durationSeconds', 'consentGranted', 'recordingEnabled', 'ownerId', 'createdAt']) &&
+          incoming().keys().hasOnly(['id', 'callerNumber', 'calledNumber', 'agentId', 'agentName', 'source', 'status', 'language', 'durationSeconds', 'summary', 'consentGranted', 'recordingEnabled', 'handoffRequested', 'sentiment', 'feedbackRating', 'ownerId', 'createdAt']) &&
+          isValidCallRecord(incoming()) &&
+          incoming().id == callId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          isOrgMember(orgId);
+        allow update: if isVerified() && isValidId(orgId) && isValidId(callId) &&
+          isValidCallRecord(incoming()) &&
+          isOrgMember(orgId) &&
+          incoming().id == existing().id &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            (existing().status in ['Completed', 'Failed', 'Rejected', 'Timed Out'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['feedbackRating'])) ||
+            (!(existing().status in ['Completed', 'Failed', 'Rejected', 'Timed Out']) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'durationSeconds', 'summary', 'handoffRequested', 'sentiment', 'feedbackRating'])) ||
+            isPlatformAdmin()
+          );
+        allow delete: if isVerified() && isValidId(orgId) && isValidId(callId) && isOrgOwnerOrAdmin(orgId);
+      }
+
+      // Notifications
+      match /notifications/{notificationId} {
+        allow get: if isValidId(orgId) && isValidId(notificationId) && isOrgMember(orgId);
+        allow list: if isValidId(orgId) && isOrgMember(orgId);
+        allow create: if isVerified() && isValidId(orgId) && isValidId(notificationId) &&
+          incoming().keys().hasAll(['id', 'type', 'title', 'read', 'ownerId', 'createdAt']) &&
+          incoming().keys().hasOnly(['id', 'type', 'title', 'message', 'read', 'ownerId', 'createdAt']) &&
+          isValidNotification(incoming()) &&
+          incoming().id == notificationId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          isOrgMember(orgId);
+        allow update: if isVerified() && isValidId(orgId) && isValidId(notificationId) &&
+          isValidNotification(incoming()) &&
+          isOrgMember(orgId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+        allow delete: if isVerified() && isValidId(orgId) && isValidId(notificationId) && isOrgMember(orgId);
+      }
+
+      // Appointments
+      match /appointments/{appointmentId} {
+        allow get: if isValidId(orgId) && isValidId(appointmentId) && isOrgMember(orgId);
+        allow list: if isValidId(orgId) && isOrgMember(orgId);
+        allow create: if isVerified() && isValidId(orgId) && isValidId(appointmentId) &&
+          incoming().keys().hasAll(['id', 'customerName', 'requestedDate', 'requestedTime', 'status', 'ownerId', 'createdAt']) &&
+          incoming().keys().hasOnly(['id', 'customerName', 'contact', 'requestedDate', 'requestedTime', 'reason', 'agentId', 'status', 'ownerId', 'createdAt']) &&
+          isValidAppointment(incoming()) &&
+          incoming().id == appointmentId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          isOrgMember(orgId);
+        allow update: if isVerified() && isValidId(orgId) && isValidId(appointmentId) &&
+          isValidAppointment(incoming()) &&
+          isOrgMember(orgId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+        allow delete: if isVerified() && isValidId(orgId) && isValidId(appointmentId) && isOrgOwnerOrAdmin(orgId);
+      }
+
+      // Support Tickets
+      match /supportTickets/{ticketId} {
+        allow get: if isValidId(orgId) && isValidId(ticketId) && (isOrgMember(orgId) || isPlatformAdmin());
+        allow list: if isValidId(orgId) && isOrgMember(orgId);
+        allow create: if isVerified() && isValidId(orgId) && isValidId(ticketId) &&
+          incoming().keys().hasAll(['id', 'subject', 'message', 'category', 'status', 'ownerId', 'createdAt']) &&
+          incoming().keys().hasOnly(['id', 'subject', 'message', 'category', 'status', 'ownerId', 'createdAt']) &&
+          isValidTicket(incoming()) &&
+          incoming().id == ticketId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().status == 'open' &&
+          incoming().createdAt == request.time &&
+          isOrgMember(orgId);
+        allow update: if isVerified() && isValidId(orgId) && isValidId(ticketId) &&
+          isValidTicket(incoming()) &&
+          (isOrgOwnerOrAdmin(orgId) || isPlatformAdmin()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+        allow delete: if isVerified() && isValidId(orgId) && isValidId(ticketId) && isOrgOwnerOrAdmin(orgId);
+      }
+    }
+  }
+}
