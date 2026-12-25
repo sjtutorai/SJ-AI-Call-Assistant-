@@ -23,6 +23,7 @@ import {
   syncCallerRulesToNative,
   syncRingTimeoutToNative,
 } from './nativeAndroidBridge';
+import { readJsonResponse } from './safeFetch';
 
 interface AssistantWorkspaceData {
   business: BusinessProfile;
@@ -234,9 +235,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const refreshIntegrations = useCallback(async () => {
     try {
       const res = await fetch('/api/v1/integrations/status');
-      if (res.ok) {
-        const json = (await res.json()) as { integrations?: IntegrationStatus[] };
-        setIntegrations(json.integrations ?? []);
+      const parsed = await readJsonResponse<{ integrations?: IntegrationStatus[] }>(res);
+      if (parsed.ok && parsed.data) {
+        setIntegrations(parsed.data.integrations ?? []);
       }
     } catch {
       // Offline or server restarting

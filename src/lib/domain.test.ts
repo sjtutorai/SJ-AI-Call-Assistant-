@@ -11,6 +11,7 @@ import {
   formatDuration,
   normalizePhoneMatchKey,
   parseContactsImport,
+  parseJsonBodySafe,
   resolveCallRoutingPolicy,
   resolveIncomingCallerRule,
   retrieveRelevantChunks,
@@ -288,3 +289,51 @@ test('buildNativeRuleMap maps normalized 10-digit keys to caller rules and skips
     '9000011111': 'block',
   });
 });
+
+test('parseJsonBodySafe handles valid JSON, error JSON, and non-JSON proxy/HTML error pages', () => {
+  const ok = parseJsonBodySafe<{ reply: string }>('{"reply":"Hello"}', 200, 'application/json');
+  assert.equal(ok.ok, true);
+  assert.equal(ok.data?.reply, 'Hello');
+
+  const apiErr = parseJsonBodySafe<{ error: string }>(
+    '{"error":"GEMINI_API_KEY missing"}',
+    503,
+    'application/json'
+  );
+  assert.equal(apiErr.ok, false);
+  assert.equal(apiErr.errorText, 'GEMINI_API_KEY missing');
+
+  const proxyPage = parseJsonBodySafe(
+    'The page cannot be displayed because an internal server error has occurred.',
+    502,
+    'text/html'
+  );
+  assert.equal(proxyPage.ok, false);
+  assert.equal(proxyPage.data, null);
+  assert.match(proxyPage.errorText || '', /temporarily unavailable/i);
+
+  const timeoutPage = parseJsonBodySafe('The page could not be loaded (timeout)', 504, 'text/plain');
+  assert.equal(timeoutPage.ok, false);
+  assert.match(timeoutPage.errorText || '', /too long/i);
+
+  const page200Html = parseJsonBodySafe('The page cannot be found', 200, 'text/html');
+  assert.equal(page200Html.ok, false);
+  assert.match(page200Html.errorText || '', /error page/i);
+
+  const notFound = parseJsonBodySafe('<!doctype html><html></html>', 404, 'text/html');
+  assert.equal(notFound.ok, false);
+  assert.match(notFound.errorText || '', /not found/i);
+
+  const tooLarge = parseJsonBodySafe('Payload too large', 413, 'text/plain');
+  assert.equal(tooLarge.ok, false);
+  assert.match(tooLarge.errorText || '', /too large/i);
+
+  const emptyOk = parseJsonBodySafe('', 204, null);
+  assert.equal(emptyOk.ok, true);
+  assert.equal(emptyOk.data, null);
+
+  const emptyErr = parseJsonBodySafe('   ', 500, null);
+  assert.equal(emptyErr.ok, false);
+  assert.match(emptyErr.errorText || '', /HTTP 500/);
+});
+

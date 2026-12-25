@@ -763,3 +763,66 @@ export const agentFormSchema = z.object({
   maxDurationSeconds: z.number().int().min(30).max(3600),
   businessHours: z.string().trim().max(300).optional(),
 });
+
+export interface ParsedJsonResponse<T> {
+  ok: boolean;
+  status: number;
+  data: T | null;
+  errorText?: string;
+}
+
+export function parseJsonBodySafe<T>(
+  rawText: string,
+  status: number,
+  contentType?: string | null
+): ParsedJsonResponse<T> {
+  const trimmed = rawText.trim();
+  const isHttpOk = status >= 200 && status < 300;
+  const looksHtml =
+    (contentType ? /text\/html/i.test(contentType) : false) ||
+    /^<!doctype html|^<html/i.test(trimmed);
+
+  const friendlyHttpFallback = (): string => {
+    if (status === 504 || status === 408 || /timed?\s*out/i.test(trimmed)) {
+      return 'The server took too long to respond. Please try again.';
+    }
+    if (status === 502 || status === 503) {
+      return 'The server is temporarily unavailable or restarting. Please try again in a moment.';
+    }
+    if (status === 404) {
+      return 'The requested API endpoint was not found. Please refresh the app.';
+    }
+    if (status === 413) {
+      return 'The uploaded file is too large. Please choose a smaller file (max 10 MB).';
+    }
+    if (/^the page c/i.test(trimmed) || looksHtml) {
+      return 'The server returned an error page instead of data. Please try again.';
+    }
+    return `The server returned an unexpected response (HTTP ${status}). Please try again.`;
+  };
+
+  if (!trimmed) {
+    if (isHttpOk) {
+      return { ok: true, status, data: null };
+    }
+    return { ok: false, status, data: null, errorText: friendlyHttpFallback() };
+  }
+
+  try {
+    const parsed = JSON.parse(trimmed) as T;
+    if (isHttpOk) {
+      return { ok: true, status, data: parsed };
+    }
+    const serverError =
+      parsed &&
+      typeof parsed === 'object' &&
+      'error' in parsed &&
+      typeof (parsed as { error?: unknown }).error === 'string'
+        ? (parsed as { error: string }).error
+        : friendlyHttpFallback();
+    return { ok: false, status, data: parsed, errorText: serverError };
+  } catch {
+    return { ok: false, status, data: null, errorText: friendlyHttpFallback() };
+  }
+}
+

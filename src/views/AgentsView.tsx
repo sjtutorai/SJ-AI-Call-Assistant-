@@ -22,6 +22,7 @@ import {
   type LanguageCode,
   type VoiceAgent,
 } from '../lib/domain';
+import { readJsonResponse } from '../lib/safeFetch';
 
 interface AgentsViewProps {
   onTestAgent: (agentId: string) => void;
@@ -150,12 +151,12 @@ export function AgentsView({ onTestAgent }: AgentsViewProps) {
           language: draft.defaultLanguage,
         }),
       });
-      const data = (await res.json()) as { audioBase64?: string; mimeType?: string; error?: string };
-      if (!res.ok || !data.audioBase64) {
-        setPreviewError(data.error || 'Voice preview unavailable.');
+      const parsed = await readJsonResponse<{ audioBase64?: string; mimeType?: string; error?: string }>(res);
+      if (!parsed.ok || !parsed.data?.audioBase64) {
+        setPreviewError(parsed.errorText || parsed.data?.error || 'Voice preview unavailable.');
         return;
       }
-      const audio = new Audio(`data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`);
+      const audio = new Audio(`data:${parsed.data.mimeType || 'audio/wav'};base64,${parsed.data.audioBase64}`);
       await audio.play();
     } catch (err) {
       setPreviewError(err instanceof Error ? err.message : 'Unable to play voice preview.');

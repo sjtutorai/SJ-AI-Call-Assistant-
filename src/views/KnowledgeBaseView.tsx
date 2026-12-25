@@ -2,6 +2,7 @@ import { useState, type ChangeEvent, type FormEvent } from 'react';
 import { Upload, FileText, Trash2, Search, Plus } from 'lucide-react';
 import { useWorkspace } from '../lib/workspaceStore';
 import { chunkText, retrieveRelevantChunks, safeId, type KnowledgeChunk } from '../lib/domain';
+import { readJsonResponse } from '../lib/safeFetch';
 
 export function KnowledgeBaseView() {
   const { knowledgeBases, agents, addKnowledgeDoc, updateKnowledgeDoc, deleteKnowledgeDoc } =
@@ -35,7 +36,7 @@ export function KnowledgeBaseView() {
         method: 'POST',
         body: formData,
       });
-      const data = (await res.json()) as {
+      const parsed = await readJsonResponse<{
         fileName?: string;
         mimeType?: string;
         sizeBytes?: number;
@@ -43,11 +44,12 @@ export function KnowledgeBaseView() {
         chunks?: string[];
         chunkCount?: number;
         error?: string;
-      };
-      if (!res.ok) {
-        setError(data.error || 'Could not process uploaded file.');
+      }>(res);
+      if (!parsed.ok || !parsed.data) {
+        setError(parsed.errorText || 'Could not process uploaded file.');
         return;
       }
+      const data = parsed.data;
 
       const docId = safeId('kb');
       const chunkObjects: KnowledgeChunk[] = (data.chunks ?? []).map((text, idx) => ({

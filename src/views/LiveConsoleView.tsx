@@ -13,6 +13,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { useWorkspace } from '../lib/workspaceStore';
+import { readJsonResponse } from '../lib/safeFetch';
 import {
   CONTACT_RULE_LABELS,
   buildExotelRingFirstFlow,
@@ -463,9 +464,11 @@ export function LiveConsoleView({ initialAgentId, initialMode = 'chat' }: LiveCo
           language: resolvedLanguage,
         }),
       });
-      const data = (await res.json()) as { audioBase64?: string; mimeType?: string };
-      if (res.ok && data.audioBase64) {
-        const audio = new Audio(`data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`);
+      const parsed = await readJsonResponse<{ audioBase64?: string; mimeType?: string }>(res);
+      if (parsed.ok && parsed.data?.audioBase64) {
+        const audio = new Audio(
+          `data:${parsed.data.mimeType || 'audio/wav'};base64,${parsed.data.audioBase64}`
+        );
         audio.onended = () => {
           setVizState('idle');
           setAmplitude(0.2);
@@ -519,7 +522,7 @@ export function LiveConsoleView({ initialAgentId, initialMode = 'chat' }: LiveCo
         }),
       });
 
-      const data = (await res.json()) as {
+      const parsed = await readJsonResponse<{
         reply?: string;
         replyLanguage?: LanguageCode;
         executedTools?: Array<{ name: string; summary: string }>;
@@ -533,13 +536,14 @@ export function LiveConsoleView({ initialAgentId, initialMode = 'chat' }: LiveCo
         } | null;
         handoffTriggered?: boolean;
         error?: string;
-      };
+      }>(res);
 
-      if (!res.ok) {
-        setErrorMsg(data.error || 'Agent conversation request failed.');
+      if (!parsed.ok || !parsed.data) {
+        setErrorMsg(parsed.errorText || 'Agent conversation request failed.');
         setVizState('disconnected');
         return;
       }
+      const data = parsed.data;
 
       const additions: TranscriptEntry[] = [];
       for (const tool of data.executedTools ?? []) {
@@ -604,15 +608,15 @@ export function LiveConsoleView({ initialAgentId, initialMode = 'chat' }: LiveCo
             language: selectedAgent.defaultLanguage,
           }),
         });
-        if (res.ok) {
-          const data = (await res.json()) as {
-            summary?: string;
-            sentiment?: 'positive' | 'neutral' | 'negative';
-            detectedLanguage?: 'en' | 'kn' | 'hi';
-          };
-          if (data.summary) summary = data.summary;
-          if (data.sentiment) sentiment = data.sentiment;
-          if (data.detectedLanguage) detectedLanguage = data.detectedLanguage;
+        const parsed = await readJsonResponse<{
+          summary?: string;
+          sentiment?: 'positive' | 'neutral' | 'negative';
+          detectedLanguage?: 'en' | 'kn' | 'hi';
+        }>(res);
+        if (parsed.ok && parsed.data) {
+          if (parsed.data.summary) summary = parsed.data.summary;
+          if (parsed.data.sentiment) sentiment = parsed.data.sentiment;
+          if (parsed.data.detectedLanguage) detectedLanguage = parsed.data.detectedLanguage;
         }
       } catch {
         // Fallback summary already set
