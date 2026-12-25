@@ -374,6 +374,17 @@ export function parseContactsImport(
   return results;
 }
 
+export function buildNativeRuleMap(contacts: SavedContact[]): Record<string, ContactRule> {
+  const map: Record<string, ContactRule> = {};
+  for (const contact of contacts) {
+    const key = normalizePhoneMatchKey(contact.phone);
+    if (key.length >= 7) {
+      map[key] = contact.rule;
+    }
+  }
+  return map;
+}
+
 export interface VoiceAgent {
   id: string;
   name: string;

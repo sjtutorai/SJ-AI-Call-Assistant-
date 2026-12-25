@@ -17,6 +17,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { BrandLogo } from './components/BrandLogo';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { FirstLaunchPermissionModal } from './components/FirstLaunchPermissionModal';
 import { WorkspaceProvider } from './lib/workspaceStore';
 import { DashboardView, type NavRoute } from './views/DashboardView';
 import { AgentsView } from './views/AgentsView';
@@ -238,6 +239,7 @@ function AppShell() {
           {mainContent}
         </main>
         <OfflineIndicator />
+        <FirstLaunchPermissionModal />
 
         {/* Compact Mobile Bottom Nav */}
         <nav

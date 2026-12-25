@@ -19,6 +19,10 @@ import {
   normalizePhoneMatchKey,
   safeId,
 } from './domain';
+import {
+  syncCallerRulesToNative,
+  syncRingTimeoutToNative,
+} from './nativeAndroidBridge';
 
 interface AssistantWorkspaceData {
   business: BusinessProfile;
@@ -265,6 +269,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     data.business.registeredNumber,
     data.business.ringTimeoutSeconds,
   ]);
+
+  useEffect(() => {
+    syncCallerRulesToNative(data.contacts);
+  }, [data.contacts]);
+
+  useEffect(() => {
+    syncRingTimeoutToNative(data.business.ringTimeoutSeconds ?? 15);
+  }, [data.business.ringTimeoutSeconds]);
 
   const updateBusiness = useCallback(
     (updates: Partial<BusinessProfile>) => {

@@ -21,6 +21,15 @@ import {
   parseContactsImport,
   type ContactRule,
 } from '../lib/domain';
+import {
+  getNativePermissionSnapshot,
+  isNativeAndroidApp,
+  reopenPermissionPrompt,
+  requestNativeAllCallPermissions,
+  requestNativeCallScreeningRole,
+  requestNativeDefaultDialerRole,
+  type NativePermissionStatus,
+} from '../lib/nativeAndroidBridge';
 
 type BrowserContactResult = {
   name?: string[];
@@ -441,10 +450,17 @@ export function AndroidPermissionsSection() {
   const [notifState, setNotifState] = useState<PermissionVisualState>('prompt');
   const [contactsStatusText, setContactsStatusText] = useState('');
   const [feedback, setFeedback] = useState('');
+  const [nativeStatus, setNativeStatus] = useState<NativePermissionStatus | null>(() =>
+    getNativePermissionSnapshot()
+  );
 
+  const inNativeApk = isNativeAndroidApp();
   const pickerAvailable = supportsContactPicker();
 
   useEffect(() => {
+    const syncNative = () => setNativeStatus(getNativePermissionSnapshot());
+    window.addEventListener('sj-native-permissions-updated', syncNative);
+
     // Query real Notification permission state
     if (typeof Notification === 'undefined') {
       setNotifState('unsupported');
@@ -459,9 +475,7 @@ export function AndroidPermissionsSection() {
     // Query real Microphone permission state when browser supports permissions.query
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
       setMicState('unsupported');
-      return;
-    }
-    if (navigator.permissions?.query) {
+    } else if (navigator.permissions?.query) {
       navigator.permissions
         .query({ name: 'microphone' as PermissionName })
         .then((status) => {
@@ -470,6 +484,10 @@ export function AndroidPermissionsSection() {
         })
         .catch(() => setMicState('prompt'));
     }
+
+    return () => {
+      window.removeEventListener('sj-native-permissions-updated', syncNative);
+    };
   }, []);
 
   const requestMicrophone = async () => {
@@ -537,36 +555,61 @@ export function AndroidPermissionsSection() {
       name: 'Call Screening Role',
       androidKey: 'ROLE_CALL_SCREENING',
       purpose: 'Identify callers and screen spam or apply AI rules before your phone rings—just like Truecaller.',
+      granted: Boolean(nativeStatus?.callScreeningRole),
+      onRequest: () => requestNativeCallScreeningRole(),
     },
     {
       name: 'Answer & Manage Calls',
       androidKey: 'ROLE_DIALER · ANSWER_PHONE_CALLS',
       purpose: 'Ring your handset first, detect unanswered calls after your timeout, and bridge into SJ AI Call Assistant.',
+      granted: Boolean(nativeStatus?.defaultDialerRole && nativeStatus?.answerPhoneCalls),
+      onRequest: () => requestNativeDefaultDialerRole(),
     },
     {
       name: 'Read Call Logs',
       androidKey: 'READ_CALL_LOG',
       purpose: 'Match recent missed/incoming SIM calls inside the app call history.',
+      granted: Boolean(nativeStatus?.readCallLog),
+      onRequest: () => requestNativeAllCallPermissions(),
     },
     {
       name: 'Read Phone State',
       androidKey: 'READ_PHONE_STATE',
       purpose: 'Know when Airtel / Jio / Vi SIM line is ringing, answered, or idle.',
+      granted: Boolean(nativeStatus?.readPhoneState),
+      onRequest: () => requestNativeAllCallPermissions(),
     },
   ];
 
   return (
     <div className="space-y-6">
-      <div className="surface-card rounded-2xl p-5 flex items-start gap-3">
-        <Smartphone className="w-5 h-5 text-[#36D9FF] shrink-0 mt-0.5" />
-        <div className="text-xs leading-relaxed space-y-1">
-          <p className="font-semibold text-sm text-[var(--text-primary)]">
-            Real Permissions Status (Web App vs Native Android APK)
-          </p>
-          <p className="text-muted-token">
-            Browser-supported permissions below ask Android directly right now. System-level SIM call permissions cannot be granted to a browser tab—they require installing the compiled native Android APK scaffold included in this project (<span className="font-mono-num text-[var(--text-primary)]">android-native/</span>).
-          </p>
+      <div className="surface-card rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <Smartphone className="w-5 h-5 text-[#36D9FF] shrink-0 mt-0.5" />
+          <div className="text-xs leading-relaxed space-y-1">
+            <p className="font-semibold text-sm text-[var(--text-primary)]">
+              {inNativeApk
+                ? 'Native Android APK Active — Call Permissions Connected'
+                : 'Real Permissions Status (Web App vs Native Android APK)'}
+            </p>
+            <p className="text-muted-token">
+              {inNativeApk
+                ? 'All call, contacts, and role permissions prompt automatically on first launch and reflect live Android status below.'
+                : (
+                  <>
+                    Browser-supported permissions below ask Android directly right now. System-level SIM call permissions cannot be granted to a browser tab—they prompt automatically when you open the compiled Android APK (<span className="font-mono-num text-[var(--text-primary)]">android-native/</span>).
+                  </>
+                )}
+            </p>
+          </div>
         </div>
+        <button
+          type="button"
+          onClick={reopenPermissionPrompt}
+          className="px-3.5 py-2 rounded-xl bg-[#3978FF] hover:bg-[#2d66e6] text-white text-xs font-semibold shrink-0 cursor-pointer whitespace-nowrap"
+        >
+          Run Setup Prompt
+        </button>
       </div>
 
       {/* Browser-supported real permission prompts */}
@@ -658,12 +701,16 @@ export function AndroidPermissionsSection() {
         <p className="text-xs text-[#22C55E] px-1">{feedback}</p>
       )}
 
-      {/* Honest Native-Only Android OS Permissions */}
+      {/* Native Android OS Permissions (Live inside APK, honest lock on web) */}
       <div className="surface-card rounded-2xl divide-y divide-[var(--border-subtle)] overflow-hidden">
         <div className="px-5 py-3.5 bg-[var(--bg-elevated)]/30 flex items-center justify-between gap-2">
           <h2 className="font-display text-sm font-semibold">Native Android OS Permissions (Truecaller Mode)</h2>
-          <span className="text-[11px] font-medium text-[#F59E0B] whitespace-nowrap">
-            Requires Native Android APK
+          <span
+            className={`text-[11px] font-medium whitespace-nowrap ${
+              inNativeApk ? 'text-[#22C55E]' : 'text-[#F59E0B]'
+            }`}
+          >
+            {inNativeApk ? 'Connected to Android APK' : 'Requires Native Android APK'}
           </span>
         </div>
         {nativeOnlyPermissions.map((perm) => (
@@ -681,10 +728,27 @@ export function AndroidPermissionsSection() {
                 </p>
               </div>
             </div>
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-token shrink-0 whitespace-nowrap">
-              <Lock className="w-3.5 h-3.5" />
-              APK Build Required
-            </span>
+            {inNativeApk ? (
+              perm.granted ? (
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#22C55E] shrink-0 whitespace-nowrap">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Allowed
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={perm.onRequest}
+                  className="px-3.5 py-2 rounded-xl bg-[#3978FF] hover:bg-[#2d66e6] text-white text-xs font-semibold shrink-0 cursor-pointer whitespace-nowrap"
+                >
+                  Allow
+                </button>
+              )
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-token shrink-0 whitespace-nowrap">
+                <Lock className="w-3.5 h-3.5" />
+                APK Build Required
+              </span>
+            )}
           </div>
         ))}
       </div>

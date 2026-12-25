@@ -21,6 +21,17 @@
         android:supportsRtl="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 
+        <!-- Launcher activity: automatically asks for call, contacts, and role permissions on first open -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
         <!-- Truecaller-style Call Screening Service (identifies callers & applies VIP/Spam/AI rules) -->
         <service
             android:name=".SjCallScreeningService"

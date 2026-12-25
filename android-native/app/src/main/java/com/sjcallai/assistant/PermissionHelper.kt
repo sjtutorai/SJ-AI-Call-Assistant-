@@ -25,7 +25,8 @@ object PermissionHelper {
             Manifest.permission.READ_PHONE_STATE,
             Manifest.permission.READ_CALL_LOG,
             Manifest.permission.RECORD_AUDIO,
-            Manifest.permission.ANSWER_PHONE_CALLS
+            Manifest.permission.ANSWER_PHONE_CALLS,
+            Manifest.permission.CALL_PHONE
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             perms.add(Manifest.permission.POST_NOTIFICATIONS)
@@ -33,15 +34,18 @@ object PermissionHelper {
         return perms.toTypedArray()
     }
 
+    fun hasPermission(context: Context, permission: String): Boolean {
+        return ContextCompat.checkSelfPermission(context, permission) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
     fun hasAllRuntimePermissions(context: Context): Boolean {
-        return requiredRuntimePermissions().all { perm ->
-            ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
-        }
+        return requiredRuntimePermissions().all { perm -> hasPermission(context, perm) }
     }
 
     fun requestMissingRuntimePermissions(activity: Activity) {
         val missing = requiredRuntimePermissions().filter { perm ->
-            ContextCompat.checkSelfPermission(activity, perm) != PackageManager.PERMISSION_GRANTED
+            !hasPermission(activity, perm)
         }
         if (missing.isNotEmpty()) {
             ActivityCompat.requestPermissions(
@@ -58,25 +62,35 @@ object PermissionHelper {
         return roleManager.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)
     }
 
-    fun requestCallScreeningRole(activity: Activity) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-        val roleManager = activity.getSystemService(RoleManager::class.java) ?: return
+    fun hasDefaultDialerRole(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        val roleManager = context.getSystemService(RoleManager::class.java) ?: return false
+        return roleManager.isRoleHeld(RoleManager.ROLE_DIALER)
+    }
+
+    fun requestCallScreeningRole(activity: Activity): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        val roleManager = activity.getSystemService(RoleManager::class.java) ?: return false
         if (roleManager.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING) &&
             !roleManager.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)
         ) {
             val intent = roleManager.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING)
             activity.startActivityForResult(intent, REQUEST_CALL_SCREENING_ROLE)
+            return true
         }
+        return false
     }
 
-    fun requestDefaultDialerRole(activity: Activity) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-        val roleManager = activity.getSystemService(RoleManager::class.java) ?: return
+    fun requestDefaultDialerRole(activity: Activity): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        val roleManager = activity.getSystemService(RoleManager::class.java) ?: return false
         if (roleManager.isRoleAvailable(RoleManager.ROLE_DIALER) &&
             !roleManager.isRoleHeld(RoleManager.ROLE_DIALER)
         ) {
             val intent = roleManager.createRequestRoleIntent(RoleManager.ROLE_DIALER)
             activity.startActivityForResult(intent, REQUEST_DIALER_ROLE)
+            return true
         }
+        return false
     }
 }

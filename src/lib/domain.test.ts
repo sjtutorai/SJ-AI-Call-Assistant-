@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildCarrierForwardingCodes,
   buildExotelRingFirstFlow,
+  buildNativeRuleMap,
   canTransitionCallStatus,
   chunkText,
   computeAnalytics,
@@ -274,4 +275,16 @@ test('parseContactsImport parses vCard (.vcf) and CSV rows while skipping invali
   assert.equal(csvContacts.length, 2);
   assert.equal(csvContacts[0].name, 'Amma');
   assert.equal(csvContacts[1].name, 'Clinic');
+});
+
+test('buildNativeRuleMap maps normalized 10-digit keys to caller rules and skips short numbers', () => {
+  const ruleMap = buildNativeRuleMap([
+    { id: '1', name: 'Appa', phone: '+91 98450 12345', rule: 'allow_human_only' },
+    { id: '2', name: 'Spam', phone: '09000011111', rule: 'block', isSpam: true },
+    { id: '3', name: 'Bad', phone: '123', rule: 'ai_immediate' },
+  ]);
+  assert.deepEqual(ruleMap, {
+    '9845012345': 'allow_human_only',
+    '9000011111': 'block',
+  });
 });
