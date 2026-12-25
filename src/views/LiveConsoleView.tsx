@@ -14,10 +14,13 @@ import {
 } from 'lucide-react';
 import { useWorkspace } from '../lib/workspaceStore';
 import {
+  CONTACT_RULE_LABELS,
   buildExotelRingFirstFlow,
-  LANGUAGE_SHORT,
+  detectLanguageFromText,
+  resolveIncomingCallerRule,
   safeId,
   type KnowledgeChunk,
+  type LanguageCode,
   type TranscriptEntry,
   type VoiceVisualizerState,
 } from '../lib/domain';
@@ -63,6 +66,7 @@ export function LiveConsoleView({ initialAgentId, initialMode = 'chat' }: LiveCo
   const {
     agents,
     business,
+    contacts,
     knowledgeBases,
     addCallRecord,
     addAppointment,
@@ -74,6 +78,7 @@ export function LiveConsoleView({ initialAgentId, initialMode = 'chat' }: LiveCo
   const selectedAgent = agents.find((a) => a.id === selectedAgentId) || agents[0];
 
   const [mode, setMode] = useState<ConsoleMode>(initialMode);
+  const [callerLanguage, setCallerLanguage] = useState<'auto' | LanguageCode>('auto');
   const [vizState, setVizState] = useState<VoiceVisualizerState>('idle');
   const [amplitude, setAmplitude] = useState(0.2);
   const [liveConnected, setLiveConnected] = useState(false);
@@ -89,7 +94,7 @@ export function LiveConsoleView({ initialAgentId, initialMode = 'chat' }: LiveCo
   // Ring-First -> AI Fallback simulator state
   const ringTimeoutTotal = business.ringTimeoutSeconds ?? 15;
   const [ringState, setRingState] = useState<
-    'idle' | 'ringing' | 'human_answered' | 'ai_taken_over'
+    'idle' | 'ringing' | 'human_answered' | 'ai_taken_over' | 'blocked'
   >('idle');
   const [secondsLeft, setSecondsLeft] = useState(ringTimeoutTotal);
   const [ringMuted, setRingMuted] = useState(false);
@@ -98,6 +103,12 @@ export function LiveConsoleView({ initialAgentId, initialMode = 'chat' }: LiveCo
   const ringTimerRef = useRef<number | null>(null);
   const ringAudioCtxRef = useRef<AudioContext | null>(null);
   const ringPulseRef = useRef<number | null>(null);
+
+  const callerLookup = resolveIncomingCallerRule(
+    contacts,
+    testCallerNumber,
+    business.answerMode
+  );
 
   const startedAtRef = useRef<number>(Date.now());
   const wsRef = useRef<WebSocket | null>(null);
@@ -168,25 +179,30 @@ export function LiveConsoleView({ initialAgentId, initialMode = 'chat' }: LiveCo
     };
   }, []);
 
-  const triggerAiTakeover = async () => {
+  const triggerAiTakeover = async (takeoverReason?: string) => {
     stopRingTone();
     if (!selectedAgent) return;
     setRingState('ai_taken_over');
     setRingTakeoverActive(true);
     setVizState('speaking');
+    const activeLang: LanguageCode =
+      callerLanguage !== 'auto'
+        ? callerLanguage
+        : selectedAgent.defaultLanguage;
     const flow = buildExotelRingFirstFlow({
       answerMode: 'ring_then_ai',
       registeredNumber: business.registeredNumber || '+91 98XXXXXX',
       ringTimeoutSeconds: ringTimeoutTotal,
       ownerDisplayName: business.name,
       agentName: selectedAgent.name,
+      language: activeLang,
     });
     const greeting = flow.takeoverGreetingHint;
     setTranscript([
       {
         role: 'tool',
-        toolName: 'ring_timeout_takeover',
-        text: `Unanswered after ${ringTimeoutTotal}s — AI automatically picked up`,
+        toolName: takeoverReason ? 'contact_rule_ai_immediate' : 'ring_timeout_takeover',
+        text: takeoverReason || `Unanswered after ${ringTimeoutTotal}s — AI automatically picked up`,
         timestamp: new Date().toLocaleTimeString(),
       },
       {
@@ -195,7 +211,7 @@ export function LiveConsoleView({ initialAgentId, initialMode = 'chat' }: LiveCo
         timestamp: new Date().toLocaleTimeString(),
       },
     ]);
-    await speakWithTts(greeting);
+    await speakWithTts(greeting, activeLang);
   };
 
   const startIncomingRing = () => {
@@ -209,8 +225,32 @@ export function LiveConsoleView({ initialAgentId, initialMode = 'chat' }: LiveCo
     setRingTakeoverActive(false);
     startedAtRef.current = Date.now();
 
-    if (business.answerMode === 'ai_immediate') {
-      void triggerAiTakeover();
+    const lookup = resolveIncomingCallerRule(
+      contacts,
+      testCallerNumber,
+      business.answerMode
+    );
+
+    if (lookup.shouldBlock) {
+      setRingState('blocked');
+      setVizState('disconnected');
+      setTranscript([
+        {
+          role: 'tool',
+          toolName: 'caller_blocked',
+          text: `Blocked ${lookup.displayName}${lookup.isSpam ? ' (Spam)' : ''} per contact rule`,
+          timestamp: new Date().toLocaleTimeString(),
+        },
+      ]);
+      return;
+    }
+
+    if (lookup.rule === 'ai_immediate') {
+      void triggerAiTakeover(
+        lookup.matchedContact
+          ? `Sent straight to AI per contact rule for ${lookup.displayName}`
+          : 'Sent straight to AI per default answering mode'
+      );
       return;
     }
 
@@ -250,15 +290,18 @@ export function LiveConsoleView({ initialAgentId, initialMode = 'chat' }: LiveCo
     playPulse();
     ringPulseRef.current = window.setInterval(playPulse, 2000);
 
-    ringTimerRef.current = window.setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          void triggerAiTakeover();
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+    // VIP allow_human_only callers ring without auto-AI takeover
+    if (lookup.shouldSendToAi) {
+      ringTimerRef.current = window.setInterval(() => {
+        setSecondsLeft((prev) => {
+          if (prev <= 1) {
+            void triggerAiTakeover();
+            return 0;
+          }
+          return prev - 1;
+        });
+      }, 1000);
+    }
   };
 
   const handleHumanAnswer = () => {
@@ -305,6 +348,7 @@ export function LiveConsoleView({ initialAgentId, initialMode = 'chat' }: LiveCo
             agent: selectedAgent,
             business,
             knowledgeChunks: relevantChunks,
+            callerLanguage,
           })
         );
       };
@@ -400,8 +444,13 @@ export function LiveConsoleView({ initialAgentId, initialMode = 'chat' }: LiveCo
     }
   };
 
-  const speakWithTts = async (text: string) => {
+  const speakWithTts = async (text: string, preferredLanguage?: LanguageCode) => {
     if (!selectedAgent) return;
+    const resolvedLanguage: LanguageCode =
+      preferredLanguage ??
+      (callerLanguage !== 'auto'
+        ? callerLanguage
+        : detectLanguageFromText(text, selectedAgent.defaultLanguage));
     try {
       setVizState('speaking');
       setAmplitude(0.68);
@@ -411,7 +460,7 @@ export function LiveConsoleView({ initialAgentId, initialMode = 'chat' }: LiveCo
         body: JSON.stringify({
           text: text.slice(0, 350),
           voice: selectedAgent.voiceName,
-          language: selectedAgent.defaultLanguage,
+          language: resolvedLanguage,
         }),
       });
       const data = (await res.json()) as { audioBase64?: string; mimeType?: string };
@@ -466,11 +515,13 @@ export function LiveConsoleView({ initialAgentId, initialMode = 'chat' }: LiveCo
           knowledgeChunks: relevantChunks,
           ringTimeoutTakeover: ringTakeoverActive,
           ringTimeoutSeconds: ringTimeoutTotal,
+          callerLanguage,
         }),
       });
 
       const data = (await res.json()) as {
         reply?: string;
+        replyLanguage?: LanguageCode;
         executedTools?: Array<{ name: string; summary: string }>;
         createdAppointment?: {
           customerName: string;
@@ -631,9 +682,21 @@ export function LiveConsoleView({ initialAgentId, initialMode = 'chat' }: LiveCo
           >
             {agents.map((a) => (
               <option key={a.id} value={a.id}>
-                {a.name} ({LANGUAGE_SHORT[a.defaultLanguage]})
+                {a.name}
               </option>
             ))}
+          </select>
+
+          <select
+            aria-label="Caller language"
+            value={callerLanguage}
+            onChange={(e) => setCallerLanguage(e.target.value as 'auto' | LanguageCode)}
+            className="px-3 py-2 rounded-xl surface-card text-sm focus:outline-none focus:border-[#3978FF]"
+          >
+            <option value="auto">Auto-detect Language</option>
+            <option value="en">English</option>
+            <option value="kn">ಕನ್ನಡ (Kannada)</option>
+            <option value="hi">हिन्दी (Hindi)</option>
           </select>
 
           <div className="inline-flex flex-wrap items-center p-1 surface-card rounded-xl gap-0.5">
@@ -727,16 +790,26 @@ export function LiveConsoleView({ initialAgentId, initialMode = 'chat' }: LiveCo
                     onChange={(e) => setTestCallerNumber(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs font-mono-num"
                   />
+                  {callerLookup.matchedContact && (
+                    <p className="text-[11px] mt-1 text-[#36D9FF]">
+                      Caller ID: {callerLookup.displayName}
+                      {callerLookup.isSpam ? ' (Spam)' : ''} · {CONTACT_RULE_LABELS[callerLookup.rule]}
+                    </p>
+                  )}
                 </div>
 
                 {ringState === 'ringing' ? (
                   <div className="space-y-2.5 rounded-xl bg-[#3978FF]/10 border border-[#3978FF]/40 p-3.5 text-center">
                     <p className="text-xs font-semibold text-[#36D9FF]">
-                      Ringing {business.registeredNumber || 'your phone'}...
+                      {callerLookup.displayName} calling {business.registeredNumber || 'your phone'}...
                     </p>
-                    <p className="font-mono-num text-2xl font-bold">{secondsLeft}s</p>
+                    <p className="font-mono-num text-2xl font-bold">
+                      {callerLookup.shouldSendToAi ? `${secondsLeft}s` : 'VIP'}
+                    </p>
                     <p className="text-[11px] text-muted-token">
-                      AI automatically answers at 0s if unanswered
+                      {callerLookup.shouldSendToAi
+                        ? 'AI automatically answers at 0s if unanswered'
+                        : 'VIP Contact — AI disabled for this caller'}
                     </p>
                     <div className="grid grid-cols-2 gap-2 pt-1">
                       <button
@@ -784,7 +857,12 @@ export function LiveConsoleView({ initialAgentId, initialMode = 'chat' }: LiveCo
 
                 {ringState === 'human_answered' && (
                   <p className="text-xs text-[#22C55E] text-center">
-                    You answered the call directly — AI stayed silent.
+                    You answered {callerLookup.displayName} directly — AI stayed silent.
+                  </p>
+                )}
+                {ringState === 'blocked' && (
+                  <p className="text-xs text-[#EF4444] text-center">
+                    Blocked {callerLookup.displayName} based on your Caller ID rule.
                   </p>
                 )}
                 {ringState === 'ai_taken_over' && (

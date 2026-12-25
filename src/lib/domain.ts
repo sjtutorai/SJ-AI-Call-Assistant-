@@ -125,16 +125,55 @@ export function buildCarrierForwardingCodes(
   };
 }
 
+export function detectLanguageFromText(
+  text: string,
+  fallback: LanguageCode = 'en'
+): LanguageCode {
+  const sample = (text || '').trim();
+  if (!sample) return fallback;
+
+  // Check native scripts first (highest confidence)
+  const kannadaChars = (sample.match(/[\u0C80-\u0CFF]/g) ?? []).length;
+  const devanagariChars = (sample.match(/[\u0900-\u097F]/g) ?? []).length;
+  if (kannadaChars > 0 && kannadaChars >= devanagariChars) return 'kn';
+  if (devanagariChars > 0) return 'hi';
+
+  // Check common Romanized Kannada / Hindi words for typed/transliterated input
+  const lower = sample.toLowerCase();
+  const knHints = /\b(namaskara|nanna|nimma|beku|illa|hegidira|dhanyavada|dhanyavadagalu|kannada|yavaga|samaya|elli|helu)\b/;
+  const hiHints = /\b(namaste|mujhe|chahiye|hindi|kaise|kab|samay|kahan|nahi|shukriya|dhanyavad|insaan|baat|karni|hai)\b/;
+  if (knHints.test(lower)) return 'kn';
+  if (hiHints.test(lower)) return 'hi';
+
+  return fallback;
+}
+
 export function buildExotelRingFirstFlow(input: {
   answerMode?: AnswerMode;
   registeredNumber?: string;
   ringTimeoutSeconds?: number;
   ownerDisplayName?: string;
   agentName?: string;
+  language?: LanguageCode;
 }): ExotelRingFirstFlow {
   const policy = resolveCallRoutingPolicy(input);
   const owner = (input.ownerDisplayName || 'the registered person').trim();
-  const agent = (input.agentName || 'AI Assistant').trim();
+  const agent = (input.agentName || 'SJ AI Call Assistant').trim();
+  const lang: LanguageCode = input.language ?? 'en';
+
+  const immediateGreeting =
+    lang === 'kn'
+      ? `ನಮಸ್ಕಾರ! ನಾನು ${agent}. ನಾನು ನಿಮಗೆ ಹೇಗೆ ಸಹಾಯ ಮಾಡಬಹುದು?`
+      : lang === 'hi'
+        ? `नमस्ते! मैं ${agent} हूँ। मैं आपकी कैसे मदद कर सकता हूँ?`
+        : `Hello! I am ${agent}. How can I help you?`;
+
+  const takeoverGreeting =
+    lang === 'kn'
+      ? `ನಮಸ್ಕಾರ! ${owner} ಅವರು ಈಗ ಕರೆ ಸ್ವೀಕರಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ನಾನು ${agent}. ನಾನು ನಿಮಗೆ ಹೇಗೆ ಸಹಾಯ ಮಾಡಬಹುದು?`
+      : lang === 'hi'
+        ? `नमस्ते! ${owner} अभी कॉल नहीं उठा पाए। मैं ${agent} हूँ। मैं आपकी कैसे मदद कर सकता हूँ?`
+        : `Hello! ${owner} could not answer right now. I am ${agent}. How can I help you?`;
 
   if (!policy.shouldRingHumanFirst) {
     return {
@@ -147,7 +186,7 @@ export function buildExotelRingFirstFlow(input: {
           condition: 'Immediately on incoming call',
         },
       ],
-      takeoverGreetingHint: `Hello! You have reached ${owner}'s AI assistant, ${agent}. How can I help you today?`,
+      takeoverGreetingHint: immediateGreeting,
     };
   }
 
@@ -168,8 +207,171 @@ export function buildExotelRingFirstFlow(input: {
         condition: `If unanswered after ${policy.ringTimeoutSeconds}s, busy, or declined`,
       },
     ],
-    takeoverGreetingHint: `Hello! ${owner} could not answer right now, so I am ${agent}, their AI assistant. How may I help you?`,
+    takeoverGreetingHint: takeoverGreeting,
   };
+}
+
+export type ContactRule = 'ring_then_ai' | 'allow_human_only' | 'ai_immediate' | 'block';
+
+export interface SavedContact {
+  id: string;
+  name: string;
+  phone: string;
+  label?: string;
+  rule: ContactRule;
+  isSpam?: boolean;
+  createdAt?: string;
+}
+
+export interface CallerLookupResult {
+  matchedContact: SavedContact | null;
+  displayName: string;
+  rule: ContactRule;
+  isSpam: boolean;
+  shouldRingHuman: boolean;
+  shouldSendToAi: boolean;
+  shouldBlock: boolean;
+}
+
+export const CONTACT_RULE_LABELS: Record<ContactRule, string> = {
+  ring_then_ai: 'Ring First → AI',
+  allow_human_only: 'Always Allow (No AI)',
+  ai_immediate: 'Straight to AI',
+  block: 'Block Caller',
+};
+
+export function normalizePhoneMatchKey(raw: string): string {
+  const digits = (raw || '').replace(/\D/g, '');
+  if (digits.length >= 10) {
+    return digits.slice(-10);
+  }
+  return digits;
+}
+
+export function resolveIncomingCallerRule(
+  contacts: SavedContact[],
+  callerNumber: string,
+  defaultAnswerMode: AnswerMode = 'ring_then_ai'
+): CallerLookupResult {
+  const cleanedCaller = (callerNumber || '').trim();
+  const key = normalizePhoneMatchKey(cleanedCaller);
+  const matched =
+    key.length >= 7
+      ? contacts.find((c) => normalizePhoneMatchKey(c.phone) === key) ?? null
+      : null;
+
+  if (matched) {
+    const rule: ContactRule = matched.rule;
+    return {
+      matchedContact: matched,
+      displayName: matched.name || cleanedCaller || 'Unknown Caller',
+      rule,
+      isSpam: Boolean(matched.isSpam),
+      shouldRingHuman: rule === 'ring_then_ai' || rule === 'allow_human_only',
+      shouldSendToAi: rule === 'ring_then_ai' || rule === 'ai_immediate',
+      shouldBlock: rule === 'block',
+    };
+  }
+
+  const fallbackRule: ContactRule =
+    defaultAnswerMode === 'ai_immediate' ? 'ai_immediate' : 'ring_then_ai';
+  return {
+    matchedContact: null,
+    displayName: cleanedCaller || 'Unknown Caller',
+    rule: fallbackRule,
+    isSpam: false,
+    shouldRingHuman: fallbackRule === 'ring_then_ai',
+    shouldSendToAi: true,
+    shouldBlock: false,
+  };
+}
+
+export function parseContactsImport(
+  text: string
+): Array<{ name: string; phone: string; label?: string }> {
+  const content = (text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+  if (!content) return [];
+
+  const results: Array<{ name: string; phone: string; label?: string }> = [];
+  const seenKeys = new Set<string>();
+
+  const pushUnique = (name: string, phone: string, label?: string) => {
+    const cleanPhone = sanitizeDialNumber(phone);
+    const key = normalizePhoneMatchKey(cleanPhone);
+    if (key.length < 7 || seenKeys.has(key)) return;
+    seenKeys.add(key);
+    results.push({
+      name: name.trim() || cleanPhone,
+      phone: cleanPhone,
+      ...(label && label.trim() ? { label: label.trim() } : {}),
+    });
+  };
+
+  // Detect vCard (.vcf) format
+  if (/BEGIN:VCARD/i.test(content)) {
+    const blocks = content.split(/BEGIN:VCARD/i).slice(1);
+    for (const block of blocks) {
+      const lines = block.split('\n');
+      let name = '';
+      let note = '';
+      const phones: string[] = [];
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (/^END:VCARD/i.test(line)) break;
+        const fnMatch = line.match(/^FN(?:;[^:]*)?:(.*)$/i);
+        if (fnMatch && !name) {
+          name = fnMatch[1].trim();
+          continue;
+        }
+        const nMatch = line.match(/^N(?:;[^:]*)?:([^;]*);([^;]*)/i);
+        if (nMatch && !name) {
+          name = `${nMatch[2]} ${nMatch[1]}`.trim();
+          continue;
+        }
+        const telMatch = line.match(/^TEL(?:;[^:]*)?:(.*)$/i);
+        if (telMatch) {
+          phones.push(telMatch[1].trim());
+          continue;
+        }
+        const noteMatch = line.match(/^NOTE(?:;[^:]*)?:(.*)$/i);
+        if (noteMatch && !note) {
+          note = noteMatch[1].trim();
+        }
+      }
+      for (const phone of phones) {
+        pushUnique(name, phone, note);
+      }
+    }
+    return results;
+  }
+
+  // Fallback: CSV format (name,phone,label)
+  const lines = content.split('\n').map((l) => l.trim()).filter(Boolean);
+  for (let i = 0; i < lines.length; i += 1) {
+    const row = lines[i]
+      .split(',')
+      .map((cell) => cell.trim().replace(/^"(.*)"$/, '$1'));
+    if (row.length < 2) continue;
+    const [first, second, third] = row;
+    // Skip header rows
+    if (
+      i === 0 &&
+      /name/i.test(first) &&
+      /(phone|number|tel|mobile)/i.test(second)
+    ) {
+      continue;
+    }
+    // Support either (name, phone) or (phone, name)
+    const firstDigits = first.replace(/\D/g, '').length;
+    const secondDigits = second.replace(/\D/g, '').length;
+    if (secondDigits >= 7) {
+      pushUnique(first, second, third);
+    } else if (firstDigits >= 7) {
+      pushUnique(second, first, third);
+    }
+  }
+
+  return results;
 }
 
 export interface VoiceAgent {

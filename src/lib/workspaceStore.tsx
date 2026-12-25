@@ -10,10 +10,13 @@ import {
   type AppointmentRequest,
   type BusinessProfile,
   type CallRecord,
+  type ContactRule,
   type IntegrationStatus,
   type KnowledgeBaseDoc,
   type PhoneNumberRecord,
+  type SavedContact,
   type VoiceAgent,
+  normalizePhoneMatchKey,
   safeId,
 } from './domain';
 
@@ -21,6 +24,7 @@ interface AssistantWorkspaceData {
   business: BusinessProfile;
   agents: VoiceAgent[];
   phoneNumbers: PhoneNumberRecord[];
+  contacts: SavedContact[];
   knowledgeBases: KnowledgeBaseDoc[];
   calls: CallRecord[];
   appointments: AppointmentRequest[];
@@ -51,9 +55,9 @@ function createInitialData(): AssistantWorkspaceData {
     agents: [
       {
         id: 'agent_frontdesk_01',
-        name: 'Aarohi Front Desk',
+        name: 'SJ AI Call Assistant',
         description:
-          'Multilingual receptionist for appointment enquiries, business hours, and FAQs.',
+          'Multilingual AI call assistant that answers unanswered calls, FAQs, and appointments.',
         purpose: 'Inbound call answering and appointment scheduling',
         personality: 'Professional',
         defaultLanguage: 'en',
@@ -61,7 +65,7 @@ function createInitialData(): AssistantWorkspaceData {
         supportedLanguages: ['en', 'kn', 'hi'],
         voiceName: 'Zephyr',
         greeting:
-          'Namaskara! I am Aarohi, your AI voice assistant. I can help you in English, Kannada, or Hindi. How may I assist you today?',
+          'Hello! I am SJ AI Call Assistant. How can I help you today?',
         instructions:
           'Greet callers politely, answer verified FAQs from the knowledge base, check appointment requests, and ask clear clarifying questions. Never invent pricing or medical advice.',
         afterHoursGreeting:
@@ -78,6 +82,7 @@ function createInitialData(): AssistantWorkspaceData {
       },
     ],
     phoneNumbers: [],
+    contacts: [],
     knowledgeBases: [],
     calls: [],
     appointments: [],
@@ -88,7 +93,17 @@ function loadInitialData(): AssistantWorkspaceData {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      return JSON.parse(raw) as AssistantWorkspaceData;
+      const parsed = JSON.parse(raw) as Partial<AssistantWorkspaceData>;
+      const defaults = createInitialData();
+      return {
+        business: parsed.business ?? defaults.business,
+        agents: Array.isArray(parsed.agents) && parsed.agents.length > 0 ? parsed.agents : defaults.agents,
+        phoneNumbers: Array.isArray(parsed.phoneNumbers) ? parsed.phoneNumbers : [],
+        contacts: Array.isArray(parsed.contacts) ? parsed.contacts : [],
+        knowledgeBases: Array.isArray(parsed.knowledgeBases) ? parsed.knowledgeBases : [],
+        calls: Array.isArray(parsed.calls) ? parsed.calls : [],
+        appointments: Array.isArray(parsed.appointments) ? parsed.appointments : [],
+      };
     }
     const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
     if (legacyRaw) {
@@ -120,6 +135,7 @@ function loadInitialData(): AssistantWorkspaceData {
         },
         agents: Array.isArray(legacy.agents) && legacy.agents.length > 0 ? legacy.agents : defaults.agents,
         phoneNumbers: Array.isArray(legacy.phoneNumbers) ? legacy.phoneNumbers : [],
+        contacts: [],
         knowledgeBases: Array.isArray(legacy.knowledgeBases) ? legacy.knowledgeBases : [],
         calls: Array.isArray(legacy.calls) ? legacy.calls : [],
         appointments: Array.isArray(legacy.appointments) ? legacy.appointments : [],
@@ -143,6 +159,7 @@ interface WorkspaceContextValue {
   business: BusinessProfile;
   agents: VoiceAgent[];
   phoneNumbers: PhoneNumberRecord[];
+  contacts: SavedContact[];
   knowledgeBases: KnowledgeBaseDoc[];
   calls: CallRecord[];
   appointments: AppointmentRequest[];
@@ -165,6 +182,19 @@ interface WorkspaceContextValue {
   }) => Promise<void>;
   updatePhoneNumber: (id: string, updates: Partial<PhoneNumberRecord>) => Promise<void>;
   deletePhoneNumber: (id: string) => Promise<void>;
+
+  addContact: (payload: {
+    name: string;
+    phone: string;
+    label?: string;
+    rule: ContactRule;
+    isSpam?: boolean;
+  }) => SavedContact;
+  importContacts: (
+    items: Array<{ name: string; phone: string; label?: string; rule?: ContactRule; isSpam?: boolean }>
+  ) => number;
+  updateContact: (id: string, updates: Partial<SavedContact>) => void;
+  deleteContact: (id: string) => void;
 
   addKnowledgeDoc: (docInput: Omit<KnowledgeBaseDoc, 'createdAt' | 'updatedAt'>) => Promise<void>;
   updateKnowledgeDoc: (id: string, updates: Partial<KnowledgeBaseDoc>) => Promise<void>;
@@ -345,6 +375,103 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [persist]
   );
 
+  const addContact = useCallback(
+    (payload: {
+      name: string;
+      phone: string;
+      label?: string;
+      rule: ContactRule;
+      isSpam?: boolean;
+    }): SavedContact => {
+      const now = new Date().toISOString();
+      const record: SavedContact = {
+        id: safeId('cnt'),
+        name: payload.name.trim(),
+        phone: payload.phone.trim(),
+        ...(payload.label?.trim() ? { label: payload.label.trim() } : {}),
+        rule: payload.rule,
+        isSpam: Boolean(payload.isSpam),
+        createdAt: now,
+      };
+      persist((prev) => {
+        const key = normalizePhoneMatchKey(record.phone);
+        const existingIdx = key
+          ? prev.contacts.findIndex((c) => normalizePhoneMatchKey(c.phone) === key)
+          : -1;
+        if (existingIdx >= 0) {
+          const nextContacts = prev.contacts.map((c, idx) =>
+            idx === existingIdx ? { ...c, ...record, id: c.id } : c
+          );
+          return { ...prev, contacts: nextContacts };
+        }
+        return { ...prev, contacts: [record, ...prev.contacts] };
+      });
+      return record;
+    },
+    [persist]
+  );
+
+  const importContacts = useCallback(
+    (
+      items: Array<{
+        name: string;
+        phone: string;
+        label?: string;
+        rule?: ContactRule;
+        isSpam?: boolean;
+      }>
+    ): number => {
+      let addedCount = 0;
+      const now = new Date().toISOString();
+      persist((prev) => {
+        const existingKeys = new Set(
+          prev.contacts.map((c) => normalizePhoneMatchKey(c.phone)).filter(Boolean)
+        );
+        const newcomers: SavedContact[] = [];
+        for (const item of items) {
+          const key = normalizePhoneMatchKey(item.phone);
+          if (key.length < 7 || existingKeys.has(key)) continue;
+          existingKeys.add(key);
+          newcomers.push({
+            id: safeId('cnt'),
+            name: item.name.trim() || item.phone.trim(),
+            phone: item.phone.trim(),
+            ...(item.label?.trim() ? { label: item.label.trim() } : {}),
+            rule: item.rule ?? 'ring_then_ai',
+            isSpam: Boolean(item.isSpam),
+            createdAt: now,
+          });
+        }
+        addedCount = newcomers.length;
+        return newcomers.length > 0
+          ? { ...prev, contacts: [...newcomers, ...prev.contacts] }
+          : prev;
+      });
+      return addedCount;
+    },
+    [persist]
+  );
+
+  const updateContact = useCallback(
+    (id: string, updates: Partial<SavedContact>) => {
+      persist((prev) => ({
+        ...prev,
+        contacts: prev.contacts.map((c) => (c.id === id ? { ...c, ...updates } : c)),
+      }));
+    },
+    [persist]
+  );
+
+  const deleteContact = useCallback(
+    (id: string) => {
+      persist((prev) => ({
+        ...prev,
+        contacts: prev.contacts.filter((c) => c.id !== id),
+      }));
+    },
+    [persist]
+  );
+
   const addKnowledgeDoc = useCallback(
     async (docInput: Omit<KnowledgeBaseDoc, 'createdAt' | 'updatedAt'>) => {
       const now = new Date().toISOString();
@@ -450,6 +577,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         business: data.business,
         agents: data.agents,
         phoneNumbers: data.phoneNumbers,
+        contacts: data.contacts,
         knowledgeBases: data.knowledgeBases,
         calls: data.calls,
         appointments: data.appointments,
@@ -463,6 +591,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         addPhoneNumber,
         updatePhoneNumber,
         deletePhoneNumber,
+        addContact,
+        importContacts,
+        updateContact,
+        deleteContact,
         addKnowledgeDoc,
         updateKnowledgeDoc,
         deleteKnowledgeDoc,

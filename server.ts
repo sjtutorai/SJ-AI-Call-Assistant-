@@ -11,9 +11,11 @@ import { GoogleGenAI, Modality, type LiveServerMessage } from '@google/genai';
 import {
   buildExotelRingFirstFlow,
   chunkText,
+  detectLanguageFromText,
   resolveCallRoutingPolicy,
   retrieveRelevantChunks,
   type KnowledgeChunk,
+  type LanguageCode,
 } from './src/lib/domain';
 
 const PORT = Number(process.env.PORT || 3000);
@@ -105,6 +107,7 @@ function buildAgentSystemPrompt(params: {
   personality: string;
   defaultLanguage: string;
   autoDetectLanguage: boolean;
+  callerLanguage?: string;
   greeting: string;
   instructions?: string;
   businessName?: string;
@@ -115,19 +118,30 @@ function buildAgentSystemPrompt(params: {
   ringTimeoutSeconds?: number;
   kbContext?: string;
 }): string {
-  const langName =
-    params.defaultLanguage === 'kn'
+  const formatLangName = (code?: string) =>
+    code === 'kn'
       ? 'Kannada (ಕನ್ನಡ)'
-      : params.defaultLanguage === 'hi'
+      : code === 'hi'
         ? 'Hindi (हिन्दी)'
         : 'English';
+
+  const lockedLang =
+    params.callerLanguage && params.callerLanguage !== 'auto'
+      ? params.callerLanguage
+      : null;
+
+  const languageRule = lockedLang
+    ? `STRICT LANGUAGE RULE: The caller selected ${formatLangName(lockedLang)}. You MUST speak and write 100% exclusively in ${formatLangName(lockedLang)} for EVERY word of your greeting, replies, confirmations, clarifications, fallback apologies, and handoff notices. Do NOT switch to English or mix another language unless the caller explicitly asks to change languages.`
+    : params.autoDetectLanguage
+      ? `STRICT LANGUAGE RULE: Default starting language is ${formatLangName(params.defaultLanguage)}. Detect the language the caller uses (Kannada, Hindi, English, or any other language they speak—even if written in Roman/Latin letters) and reply 100% exclusively in that EXACT same language for your entire response, including confirmations, error apologies, and handoff messages. Never slip back into English when the caller speaks another language.`
+      : `STRICT LANGUAGE RULE: Always speak and write 100% exclusively in ${formatLangName(params.defaultLanguage)} for every reply, confirmation, and fallback message.`;
 
   return [
     `You are "${params.agentName}", an AI voice calling assistant for ${params.businessName || 'SJ Call AI Assistant'}.`,
     `ALWAYS identify yourself honestly as an AI assistant when greeting or if asked.`,
     `Personality style: ${params.personality}.`,
-    `Default language: ${langName}. ${params.autoDetectLanguage ? "Automatically detect if the caller speaks Kannada, Hindi, or English and reply naturally in the caller's language." : `Reply in ${langName}.`}`,
-    `Configured opening greeting: "${params.greeting}".`,
+    languageRule,
+    `Configured opening greeting (translate naturally if responding in the caller's language): "${params.greeting}".`,
     params.businessDescription ? `Business overview: ${params.businessDescription}` : '',
     params.businessHours ? `Business hours: ${params.businessHours}` : '',
     params.instructions ? `Additional agent instructions: ${params.instructions}` : '',
@@ -426,6 +440,7 @@ const chatSchema = z.object({
     .default([]),
   ringTimeoutTakeover: z.boolean().optional(),
   ringTimeoutSeconds: z.number().int().min(5).max(45).optional(),
+  callerLanguage: z.enum(['auto', 'en', 'kn', 'hi']).optional(),
 });
 
 app.post('/api/v1/ai/chat', rateLimit(30, 60_000), async (req: Request, res: Response) => {
@@ -445,11 +460,18 @@ app.post('/api/v1/ai/chat', rateLimit(30, 60_000), async (req: Request, res: Res
     .map((c) => `[Source: ${c.docTitle}]\n${c.text}`)
     .join('\n\n');
 
+  const callerLanguage = parsed.data.callerLanguage || 'auto';
+  const inferredCallerLang: LanguageCode =
+    callerLanguage !== 'auto'
+      ? callerLanguage
+      : detectLanguageFromText(message, agent.defaultLanguage);
+
   const systemInstruction = buildAgentSystemPrompt({
     agentName: agent.name,
     personality: agent.personality,
     defaultLanguage: agent.defaultLanguage,
     autoDetectLanguage: agent.autoDetectLanguage,
+    callerLanguage,
     greeting: agent.greeting,
     instructions: agent.instructions,
     businessName: business?.name,
@@ -596,8 +618,20 @@ app.post('/api/v1/ai/chat', rateLimit(30, 60_000), async (req: Request, res: Res
       replyText = turn2.output_text?.trim() || replyText;
     }
 
+    const fallbackByLang: Record<LanguageCode, string> = {
+      en: 'I heard you. How else can I assist you today?',
+      kn: 'ನನಗೆ ಅರ್ಥವಾಯಿತು. ನಾನು ನಿಮಗೆ ಇನ್ನೇನು ಸಹಾಯ ಮಾಡಬಹುದು?',
+      hi: 'जी, मैंने सुन लिया। मैं आपकी और क्या मदद कर सकता हूँ?',
+    };
+    const finalReply = replyText || fallbackByLang[inferredCallerLang];
+    const replyLanguage: LanguageCode =
+      callerLanguage !== 'auto'
+        ? callerLanguage
+        : detectLanguageFromText(finalReply, inferredCallerLang);
+
     res.json({
-      reply: replyText || 'I heard you. How else can I assist you today?',
+      reply: finalReply,
+      replyLanguage,
       executedTools,
       createdAppointment,
       handoffTriggered,
@@ -772,7 +806,7 @@ let activeRoutingPolicy = {
   registeredNumber: '',
   ringTimeoutSeconds: 15,
   ownerDisplayName: 'SJ Call AI Assistant',
-  defaultAgentName: 'Aarohi Front Desk',
+  defaultAgentName: 'SJ AI Call Assistant',
 };
 
 app.get('/api/v1/routing/policy', (_req: Request, res: Response) => {
@@ -894,11 +928,18 @@ wss.on('connection', (clientWs: WebSocket) => {
         .map((c) => `[Source: ${c.docTitle}]\n${c.text}`)
         .join('\n\n');
 
+      const callerLanguage =
+        typeof msg.callerLanguage === 'string' &&
+        ['auto', 'en', 'kn', 'hi'].includes(msg.callerLanguage)
+          ? msg.callerLanguage
+          : 'auto';
+
       const systemInstruction = buildAgentSystemPrompt({
         agentName: String(agent.name || 'SJ Voice Assistant'),
         personality: String(agent.personality || 'Professional'),
         defaultLanguage: String(agent.defaultLanguage || 'en'),
         autoDetectLanguage: Boolean(agent.autoDetectLanguage ?? true),
+        callerLanguage,
         greeting: String(agent.greeting || 'Hello, I am an AI voice assistant. How can I help you today?'),
         instructions: agent.instructions ? String(agent.instructions) : undefined,
         businessName: business.name ? String(business.name) : undefined,

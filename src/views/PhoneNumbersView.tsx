@@ -9,6 +9,8 @@ import {
   Smartphone,
   PhoneIncoming,
   Clock,
+  Users,
+  ShieldCheck,
 } from 'lucide-react';
 import { useWorkspace } from '../lib/workspaceStore';
 import {
@@ -16,10 +18,16 @@ import {
   buildExotelRingFirstFlow,
   type AnswerMode,
 } from '../lib/domain';
+import {
+  AndroidPermissionsSection,
+  ContactsCallerIdSection,
+} from '../components/ContactsPermissionsPanel';
 
 interface PhoneNumbersViewProps {
   onTestRingFlow?: () => void;
 }
+
+type PhoneTab = 'routing' | 'contacts' | 'permissions';
 
 const TIMEOUT_OPTIONS = [5, 10, 15, 20, 25, 30];
 
@@ -28,6 +36,7 @@ export function PhoneNumbersView({ onTestRingFlow }: PhoneNumbersViewProps) {
     business,
     updateBusiness,
     phoneNumbers,
+    contacts,
     agents,
     integrations,
     addPhoneNumber,
@@ -36,6 +45,7 @@ export function PhoneNumbersView({ onTestRingFlow }: PhoneNumbersViewProps) {
   } = useWorkspace();
   const exotel = integrations.find((i) => i.id === 'exotel');
 
+  const [activeTab, setActiveTab] = useState<PhoneTab>('routing');
   const [registeredNumber, setRegisteredNumber] = useState(business.registeredNumber || '');
   const [answerMode, setAnswerMode] = useState<AnswerMode>(
     business.answerMode === 'ai_immediate' ? 'ai_immediate' : 'ring_then_ai'
@@ -139,6 +149,61 @@ export function PhoneNumbersView({ onTestRingFlow }: PhoneNumbersViewProps) {
         )}
       </div>
 
+      {/* Segmented Tabs */}
+      <div
+        role="tablist"
+        aria-label="Phone and caller settings"
+        className="flex items-center gap-1 p-1 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] w-fit max-w-full overflow-x-auto"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'routing'}
+          onClick={() => setActiveTab('routing')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer ${
+            activeTab === 'routing'
+              ? 'bg-[#3978FF] text-white'
+              : 'text-muted-token hover:text-[var(--text-primary)]'
+          }`}
+        >
+          <Phone className="w-3.5 h-3.5" />
+          Routing & Exotel
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'contacts'}
+          onClick={() => setActiveTab('contacts')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer ${
+            activeTab === 'contacts'
+              ? 'bg-[#3978FF] text-white'
+              : 'text-muted-token hover:text-[var(--text-primary)]'
+          }`}
+        >
+          <Users className="w-3.5 h-3.5" />
+          Contacts & Caller ID ({contacts.length})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'permissions'}
+          onClick={() => setActiveTab('permissions')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer ${
+            activeTab === 'permissions'
+              ? 'bg-[#3978FF] text-white'
+              : 'text-muted-token hover:text-[var(--text-primary)]'
+          }`}
+        >
+          <ShieldCheck className="w-3.5 h-3.5" />
+          Android Permissions
+        </button>
+      </div>
+
+      {activeTab === 'contacts' && <ContactsCallerIdSection />}
+      {activeTab === 'permissions' && <AndroidPermissionsSection />}
+
+      {activeTab === 'routing' && (
+      <div className="space-y-6">
       {/* Ring-First -> AI Fallback Settings Card */}
       <form onSubmit={handleSaveRouting} className="surface-card rounded-2xl p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -320,23 +385,54 @@ export function PhoneNumbersView({ onTestRingFlow }: PhoneNumbersViewProps) {
       </div>
 
       {/* Exotel Status */}
-      <div className="surface-card rounded-2xl p-5 flex items-start gap-3">
-        <AlertCircle
-          className={`w-5 h-5 shrink-0 mt-0.5 ${
-            exotel?.configured ? 'text-[#22C55E]' : 'text-[#F59E0B]'
-          }`}
-        />
-        <div className="text-xs leading-relaxed">
-          <p className="font-semibold text-sm text-[var(--text-primary)] mb-1">
-            {exotel?.configured
-              ? 'Exotel Telephony Configured'
-              : 'Exotel Provider Configuration Required'}
-          </p>
-          <p className="text-muted-token">
-            {exotel?.configured
-              ? 'Point your ExoPhone incoming webhook URL to /api/v1/webhooks/telephony/incoming. Verified calls automatically receive your Ring-First → AI Fallback rule.'
-              : 'Numbers added here stay in Pending Exotel Setup status until EXOTEL_API_KEY, EXOTEL_API_TOKEN, EXOTEL_ACCOUNT_SID, EXOTEL_SUBDOMAIN, and EXOTEL_WEBHOOK_SECRET are configured on the server.'}
-          </p>
+      <div className="surface-card rounded-2xl p-5 space-y-3">
+        <div className="flex items-start gap-3">
+          <AlertCircle
+            className={`w-5 h-5 shrink-0 mt-0.5 ${
+              exotel?.configured ? 'text-[#22C55E]' : 'text-[#F59E0B]'
+            }`}
+          />
+          <div className="text-xs leading-relaxed">
+            <p className="font-semibold text-sm text-[var(--text-primary)] mb-1">
+              {exotel?.configured
+                ? 'Exotel Telephony Configured'
+                : 'Exotel Provider Configuration Required'}
+            </p>
+            <p className="text-muted-token">
+              {exotel?.configured
+                ? 'Point your ExoPhone incoming webhook URL below. Verified calls automatically receive your Ring-First → AI Fallback rule.'
+                : 'Real Airtel/Jio/Vi calls cannot be answered directly by a browser website. Add your 5 Exotel credentials in Secrets and dial the forwarding code above to send unanswered calls to this webhook.'}
+            </p>
+          </div>
+        </div>
+        <div className="rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] px-3.5 py-2.5 flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[11px] text-muted-token">Exotel Incoming Webhook URL</p>
+            <p className="text-xs font-mono-num truncate">
+              {typeof window !== 'undefined'
+                ? `${window.location.origin}/api/v1/webhooks/telephony/incoming`
+                : '/api/v1/webhooks/telephony/incoming'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              void copyCode(
+                'webhook',
+                typeof window !== 'undefined'
+                  ? `${window.location.origin}/api/v1/webhooks/telephony/incoming`
+                  : '/api/v1/webhooks/telephony/incoming'
+              )
+            }
+            aria-label="Copy webhook URL"
+            className="p-1.5 rounded-lg hover:bg-[var(--bg-elevated)] text-muted-token shrink-0 cursor-pointer"
+          >
+            {copiedCode === 'webhook' ? (
+              <Check className="w-3.5 h-3.5 text-[#22C55E]" />
+            ) : (
+              <Copy className="w-3.5 h-3.5" />
+            )}
+          </button>
         </div>
       </div>
 
@@ -475,6 +571,8 @@ export function PhoneNumbersView({ onTestRingFlow }: PhoneNumbersViewProps) {
           </div>
         )}
       </div>
+      </div>
+      )}
     </div>
   );
 }
